@@ -68,6 +68,17 @@ require("acp_nvim").setup({
   immediate_session_policy = "new",
   reload_changed_buffers = false,
   transcript_cache = true,
+  prompt = {
+    scope = "selection",       -- "selection" (strict) or "related"
+    extra_instructions = "",
+    transform = false,         -- function(prompt, task, metadata) return prompt end
+  },
+  persistence = {
+    project_state = false,     -- opt in to contexts/reviews across Neovim restarts
+  },
+  review = {
+    max_history = 20,          -- settled records; pending reviews are never pruned
+  },
   -- Optional: function(entries, callback, opts) ... end
   session_picker = false,
   queue = {
@@ -114,7 +125,7 @@ end, { expr = true, desc = "Act on code motion" })
 
 ## Harness context workflow
 
-Use the harness when one instruction needs multiple ranges. The context set is persistent and separate from execution history:
+Use the harness when one instruction needs multiple ranges. The context set is kept in memory, optionally persisted, and remains separate from execution history:
 
 1. Navigate relevant files, select each range, invoke `:AcpAct`, toggle to `context` with `m`, and submit. The compatibility `:AcpContext` command remains available.
 2. Inspect the complete set with `:AcpContextOpen`.
@@ -124,7 +135,23 @@ Use the harness when one instruction needs multiple ranges. The context set is p
 
 Each context may store its own instruction, displayed in `AcpContextOpen` and included beside that range in the generated prompt. `AcpRun` also asks for one shared instruction that coordinates the complete context set; it still creates one task rather than a sequential batch. A second pending harness run is refused. A stale or empty context blocks the combined run until it is removed or re-anchored. Unsaved buffer contents are read when the final prompt is constructed.
 
+The default `prompt.scope = "selection"` treats selected ranges as strict edit boundaries. For an immediate action, the primary selection is editable and supporting contexts are read-only unless they carry their own instruction. For a shared run, every selected range is an edit boundary. The prompt tells the agent to stop and explain when the task cannot be completed without editing outside those ranges. Set `scope = "related"` to permit directly related helpers and files.
+
+`prompt.extra_instructions` appends client-wide guidance. For complete control, `prompt.transform` receives the generated prompt, task, and prompt metadata and must return a non-empty string:
+
+```lua
+prompt = {
+  scope = "selection",
+  extra_instructions = "Preserve public APIs.",
+  transform = function(prompt, task, metadata)
+    return prompt .. "\n\nUse the project style guide."
+  end,
+}
+```
+
 `:AcpContextOpen` renders each selection as a line-preserving code box with source line numbers. Selections longer than 20 lines show their first and last ten lines with an omitted-line count instead of being flattened into a single preview.
+
+Context and review buffers use semantic highlight groups linked to the active colorscheme: `AcpTitle`, `AcpHelp`, `AcpMetadata`, `AcpSection`, `AcpReady`, `AcpPending`, `AcpError`, `AcpInstruction`, `AcpLineNumber`, `AcpAdded`, `AcpChanged`, and `AcpDeleted`. Override any group after colorscheme setup with `vim.api.nvim_set_hl()`.
 
 `:AcpContextOpen` (`:AcpQueueOpen` compatibility alias) displays every selected range and the single active run:
 
@@ -163,6 +190,8 @@ Use `:AcpReview`, `:AcpReviewTask [id]`, or `:AcpReviewQueue`. Review-buffer key
 
 With the recommended local mappings, `<leader>xv` opens the latest review. No mapping is installed unless `mappings.review` is configured. The default `after_each` review policy intentionally leaves a completed run in `needs_review` until it is accepted, marked as needing changes, or safely reverted.
 
+`review.max_history` bounds settled review records, keeping the newest 20 by default. Pending `needs_review` records and the active task are never pruned. Set it to `0` to discard each settled record immediately after its decision.
+
 | Key | Action |
 | --- | --- |
 | `a` / `n` | Accept / mark as needing changes |
@@ -191,7 +220,13 @@ Set `reload_changed_buffers = true` to reload loaded buffers after a range actio
 
 ## Persistence and safety
 
-Schema version `1` state is stored below `stdpath("state")/acp-nvim/`:
+Project contexts, task attempts, change records, retained patches, and review decisions are memory-only by default. Enable them across Neovim restarts with:
+
+```lua
+persistence = { project_state = true }
+```
+
+Existing project-state files are ignored but not deleted while persistence is disabled, so re-enabling it restores them. With persistence enabled, schema version `1` project state is stored below `stdpath("state")/acp-nvim/`. Session indexes, optional transcript caches, and bounded permission history retain their existing independent persistence behavior.
 
 ```text
 projects/<project-hash>/tasks.json
@@ -201,7 +236,7 @@ transcripts/<session-hash>.json
 permissions.json
 ```
 
-Writes use a temporary file and atomic rename. Corrupt files are moved aside; older-schema project files are backed up before an unsupported migration is refused. Context sets, task attempts, change records, retained safe patches, review decisions, session metadata, and optional transcripts survive restart. Legacy pending per-range tasks are converted to context selections and are never dispatched sequentially. Unsaved buffers are never overwritten automatically.
+Writes use a temporary file and atomic rename. Corrupt files are moved aside; older-schema project files are backed up before an unsupported migration is refused. Legacy pending per-range tasks are converted to context selections when project persistence is enabled and are never dispatched sequentially. Unsaved buffers are never overwritten automatically.
 
 ## Tests
 
@@ -217,6 +252,7 @@ It covers transport/framing, anchors, persistent context sets, multi-file prompt
 
 - Text prompts only; no embedded resources, images, or audio.
 - One active ACP connection and one harness run per working tree; no parallel or sequential batch dispatcher.
+- With project persistence disabled, switching away from a project and replacing the in-memory controller does not retain that project's context or review history.
 - Session features depend on advertised capabilities; local entries can become stale and provider-side deletion is unavailable.
 - Permission requests require a one-shot provider option; permanent provider choices are deliberately ignored.
 - Non-Git tracking is bounded to 200 files, eight directory levels, and 1 MiB per retained file; changes beyond that snapshot may not be detected or reversible.
