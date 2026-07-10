@@ -206,6 +206,22 @@ test("persistence atomically restores anchors and handles corruption", function(
   vim.fn.delete(state_dir, "rf")
 end)
 
+test("prompt construction uses unsaved buffer contents", function()
+  local Anchor = require("acp_nvim.tasks.anchor")
+  local Prompt = require("acp_nvim.tasks.prompt")
+  local Model = require("acp_nvim.tasks.model")
+  local bufnr, path = fixture_buffer({ "local value = 1", "return value" })
+  local anchor = assert(Anchor.capture(bufnr, 0, 0, 0, 15))
+  vim.api.nvim_buf_set_text(bufnr, 0, 14, 0, 15, { "2" })
+  local task = Model.new({ project_root = vim.fs.dirname(path), anchor = anchor, instruction = "Increase the value", provider = "fake" })
+  local prompt, metadata = Prompt.build(task)
+  truthy(prompt:match("local value = 2", 1, true))
+  truthy(not prompt:match("local value = 1", 1, true))
+  truthy(prompt:match("Focus changes on the selected code", 1, true))
+  equal(metadata.range.text, "local value = 2")
+  cleanup_buffer(bufnr, path)
+end)
+
 local function new_connection(on_event)
   local Connection = require("acp_nvim.transport.connection")
   return Connection.new({

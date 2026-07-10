@@ -124,7 +124,13 @@ function M.current(anchor, bufnr)
       return range
     end
   end
-  return { start_line = anchor.start_line, start_col = anchor.start_col, end_line = anchor.end_line, end_col = anchor.end_col, text = anchor.selected_text, bufnr = bufnr }
+  local range = { start_line = anchor.start_line, start_col = anchor.start_col, end_line = anchor.end_line, end_col = anchor.end_col, bufnr = bufnr }
+  if bufnr then
+    local ok, selected = pcall(vim.api.nvim_buf_get_text, bufnr, range.start_line, range.start_col, range.end_line, range.end_col, {})
+    if ok then range.text = table.concat(selected, "\n") end
+  end
+  range.text = range.text or anchor.selected_text
+  return range
 end
 
 function M.restore(anchor, opts)
