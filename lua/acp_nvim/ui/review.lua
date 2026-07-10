@@ -1,4 +1,9 @@
-local M = { buffer = nil, window = nil, manager = nil, tasks = {}, line_to_task = {}, file_index = {} }
+local Highlights = require("acp_nvim.ui.highlights")
+
+local M = {
+  buffer = nil, window = nil, manager = nil, tasks = {}, line_to_task = {}, file_index = {},
+  namespace = vim.api.nvim_create_namespace("acp_nvim_review_ui"),
+}
 
 local function short(text, width)
   text = (text or ""):gsub("%s+", " ")
@@ -80,6 +85,30 @@ function M.render()
   end
   if #M.tasks == 0 then lines[#lines + 1] = "No task change records are available." end
   vim.bo[M.buffer].modifiable = true; vim.api.nvim_buf_set_lines(M.buffer, 0, -1, false, lines); vim.bo[M.buffer].modifiable = false
+  Highlights.setup()
+  vim.api.nvim_buf_clear_namespace(M.buffer, M.namespace, 0, -1)
+  for index, line in ipairs(lines) do
+    local row = index - 1
+    if index == 1 then Highlights.line(M.buffer, M.namespace, row, "AcpTitle")
+    elseif index == 3 then Highlights.line(M.buffer, M.namespace, row, "AcpHelp")
+    elseif line:match("^%[needs_review%]") then Highlights.line(M.buffer, M.namespace, row, "AcpPending")
+    elseif line:match("^%[completed%]") then Highlights.line(M.buffer, M.namespace, row, "AcpReady")
+    elseif line:match("^%[failed%]") or line:match("^%[stale%]") then Highlights.line(M.buffer, M.namespace, row, "AcpError")
+    elseif line:match("^  task:") or line:match("^  baseline:") then Highlights.line(M.buffer, M.namespace, row, "AcpMetadata")
+    elseif line:match("^  agent summary:") or line:match("^  tests:") then Highlights.line(M.buffer, M.namespace, row, "AcpInstruction")
+    elseif line:match("^  warning:") or line:match("^  discrepancy:") then Highlights.line(M.buffer, M.namespace, row, "AcpPending")
+    elseif line:match("^  conflict:") then Highlights.line(M.buffer, M.namespace, row, "AcpError")
+    elseif line:match("^  files:") then Highlights.line(M.buffer, M.namespace, row, "AcpSection")
+    elseif line:match("^    A ") then Highlights.line(M.buffer, M.namespace, row, "AcpAdded")
+    elseif line:match("^    M ") then Highlights.line(M.buffer, M.namespace, row, "AcpChanged")
+    elseif line:match("^    D ") then Highlights.line(M.buffer, M.namespace, row, "AcpDeleted") end
+  end
+end
+
+local function existing_review_buffer()
+  for _, bufnr in ipairs(vim.api.nvim_list_bufs()) do
+    if vim.api.nvim_buf_is_valid(bufnr) and vim.api.nvim_buf_get_name(bufnr) == "acp://review" then return bufnr end
+  end
 end
 
 local function action(name, ...)
@@ -103,8 +132,11 @@ end
 function M.open(manager, tasks, actions)
   M.manager, M.tasks, M.actions = manager, tasks or {}, actions or {}
   if not M.buffer or not vim.api.nvim_buf_is_valid(M.buffer) then
-    M.buffer = vim.api.nvim_create_buf(false, true); vim.api.nvim_buf_set_name(M.buffer, "acp://review"); configure(M.buffer)
+    M.buffer = existing_review_buffer()
+    if not M.buffer then M.buffer = vim.api.nvim_create_buf(false, true); vim.api.nvim_buf_set_name(M.buffer, "acp://review")
+    elseif not vim.api.nvim_buf_is_loaded(M.buffer) then vim.fn.bufload(M.buffer) end
   end
+  configure(M.buffer)
   local windows = vim.fn.win_findbuf(M.buffer)
   if #windows > 0 then M.window = windows[1]; vim.api.nvim_set_current_win(M.window)
   else vim.cmd("botright new"); M.window = vim.api.nvim_get_current_win(); vim.api.nvim_win_set_buf(M.window, M.buffer) end

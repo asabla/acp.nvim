@@ -1,6 +1,10 @@
 local Anchor = require("acp_nvim.tasks.anchor")
+local Highlights = require("acp_nvim.ui.highlights")
 
-local M = { buffer = nil, window = nil, controller = nil, actions = nil, line_to_id = {}, subscriptions = {} }
+local M = {
+  buffer = nil, window = nil, controller = nil, actions = nil, line_to_id = {}, subscriptions = {},
+  namespace = vim.api.nvim_create_namespace("acp_nvim_context_ui"),
+}
 
 local function display_text(value)
   if value == nil then return "" end
@@ -97,6 +101,25 @@ function M.render()
   vim.bo[M.buffer].modifiable = true
   vim.api.nvim_buf_set_lines(M.buffer, 0, -1, false, lines)
   vim.bo[M.buffer].modifiable = false
+  Highlights.setup()
+  vim.api.nvim_buf_clear_namespace(M.buffer, M.namespace, 0, -1)
+  for index, line in ipairs(lines) do
+    local row = index - 1
+    if index == 1 then Highlights.line(M.buffer, M.namespace, row, "AcpTitle")
+    elseif index == 2 then Highlights.line(M.buffer, M.namespace, row, "AcpMetadata")
+    elseif index == 4 then Highlights.line(M.buffer, M.namespace, row, "AcpHelp")
+    elseif line:match("^%d+%. %[ready%]") then Highlights.line(M.buffer, M.namespace, row, "AcpReady")
+    elseif line:match("^%d+%. %[stale%]") then Highlights.line(M.buffer, M.namespace, row, "AcpError")
+    elseif line:find("┌", 1, true) or line:find("└", 1, true) or line:match("lines omitted") then
+      Highlights.line(M.buffer, M.namespace, row, "AcpMetadata")
+    elseif line:match("^    %s*%d+ │") then
+      local pipe = line:find("│", 1, true)
+      Highlights.line(M.buffer, M.namespace, row, "AcpLineNumber", 0, pipe and pipe - 1 or -1)
+    elseif line:match("^    instruction:") then Highlights.line(M.buffer, M.namespace, row, "AcpSection")
+    elseif line:match("^      ") then Highlights.line(M.buffer, M.namespace, row, "AcpInstruction")
+    elseif line:match("^    error:") then Highlights.line(M.buffer, M.namespace, row, "AcpError")
+    elseif line:match("^Active run:") then Highlights.line(M.buffer, M.namespace, row, "AcpPending") end
+  end
 end
 
 local function configure_buffer(buf)

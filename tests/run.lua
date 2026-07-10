@@ -809,6 +809,10 @@ test("context UI renders line-preserving code boxes for selected ranges", functi
   truthy(rendered:match("3 │ second selected", 1, true))
   truthy(rendered:match("instruction:\n      Add comments\n      Keep them concise", 1, true))
   truthy(rendered:match("error: {", 1, true))
+  local context_highlights = vim.api.nvim_buf_get_extmarks(buf, QueueUi.namespace, 0, -1, { details = true })
+  truthy(#context_highlights > 4)
+  local context_groups = {}; for _, mark in ipairs(context_highlights) do context_groups[mark[4].hl_group] = true end
+  truthy(context_groups.AcpTitle); truthy(context_groups.AcpInstruction); truthy(context_groups.AcpLineNumber)
   equal(rendered:match("first selected second selected", 1, true), nil)
   for _, win in ipairs(vim.fn.win_findbuf(buf)) do vim.api.nvim_win_close(win, true) end
   if vim.api.nvim_buf_is_valid(buf) then vim.api.nvim_buf_delete(buf, { force = true }) end
@@ -1263,6 +1267,10 @@ test("review UI renders authoritative and reported differences", function()
   local content = table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "\n")
   truthy(content:match("ACP Change Review")); truthy(content:match("M actual.lua"))
   truthy(content:match("detected but not reported: actual.lua")); truthy(content:match("pnpm test passed"))
+  local review_highlights = vim.api.nvim_buf_get_extmarks(buf, ReviewUi.namespace, 0, -1, { details = true })
+  truthy(#review_highlights > 4)
+  local review_groups = {}; for _, mark in ipairs(review_highlights) do review_groups[mark[4].hl_group] = true end
+  truthy(review_groups.AcpTitle); truthy(review_groups.AcpPending); truthy(review_groups.AcpChanged)
   for _, win in ipairs(vim.fn.win_findbuf(buf)) do vim.api.nvim_win_close(win, true) end
   if vim.api.nvim_buf_is_valid(buf) then vim.api.nvim_buf_delete(buf, { force = true }) end
   ReviewUi.buffer, ReviewUi.window = nil, nil
