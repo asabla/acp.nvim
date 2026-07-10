@@ -652,6 +652,155 @@ test("connection can stop and restart", function()
   wait_for(function() return connection.process_state == "stopped" end)
 end)
 
+test("configuration accepts all review policies", function()
+  local Config = require("acp_nvim.config")
+  for _, policy in ipairs({ "after_each", "after_queue", "never" }) do
+    local value, err = Config.resolve({ queue = { review_policy = policy } })
+    truthy(value, err); equal(value.queue.review_policy, policy)
+  end
+end)
+
+test("after-queue review runs sequential tasks before review", function()
+  local Queue = require("acp_nvim.tasks.queue")
+  local started = {}
+  local queue = Queue.new({ review_policy = "after_queue", executor = function(task, done) started[#started + 1] = task.id; done(nil, {}) end })
+  queue:add(queue_task("review-one")); queue:add(queue_task("review-two")); queue:start()
+  equal(started, { "review-one", "review-two" }); equal(queue.state, "idle")
+  equal(queue:get("review-one").status, "needs_review"); equal(queue:get("review-two").status, "needs_review")
+end)
+
+test("never review policy completes without pausing", function()
+  local Queue = require("acp_nvim.tasks.queue")
+  local queue = Queue.new({ review_policy = "never", executor = function(_, done) done(nil, {}) end })
+  queue:add(queue_task("no-review")); queue:start()
+  equal(queue:get("no-review").status, "completed"); equal(queue.state, "idle")
+end)
+
+test("reported files are compared with authoritative changes", function()
+  local Reported = require("acp_nvim.review.reported")
+  local reported = Reported.extract({
+    { kind = "agent", text = "Tests passed with pnpm test.\nWarning: inspect output." },
+    { kind = "tool", raw = { locations = { { path = "/tmp/project/reported.lua" } } } },
+  }, "/tmp/project")
+  local differences = Reported.compare(reported, { files = { { path = "actual.lua", status = "M" } } })
+  equal(differences.reported_not_detected, { "reported.lua" })
+  equal(differences.detected_not_reported, { "actual.lua" })
+  truthy(reported.tests[1]:match("pnpm test")); truthy(reported.warnings[1]:match("Warning"))
+end)
+
+local function git_fixture()
+  local directory = vim.fn.tempname(); vim.fn.mkdir(directory, "p")
+  local function git(args)
+    local command = { "git", "-C", directory }; vim.list_extend(command, args)
+    local result = vim.system(command, { text = true }):wait()
+    truthy(result.code == 0, result.stderr); return vim.trim(result.stdout or "")
+  end
+  git({ "init", "-q" }); git({ "config", "user.email", "tests@example.invalid" }); git({ "config", "user.name", "ACP Tests" })
+  vim.fn.writefile({ "original" }, directory .. "/target.txt")
+  git({ "add", "target.txt" }); git({ "commit", "-qm", "initial" })
+  return directory, git
+end
+
+local function capture_changes(root, relevant)
+  local Tracker, baseline = require("acp_nvim.review.change_tracker"), nil
+  Tracker.capture(root, relevant or {}, function(value) baseline = value end)
+  wait_for(function() return baseline ~= nil end, "change baseline was not captured")
+  return Tracker, baseline
+end
+
+local function finish_changes(Tracker, baseline)
+  local record
+  Tracker.finish(baseline, function(value) record = value end)
+  wait_for(function() return record ~= nil end, "change record was not calculated")
+  return record
+end
+
+test("Git change tracking detects files and safely reverses its task patch", function()
+  local directory = git_fixture()
+  local Tracker, baseline = capture_changes(directory, { directory .. "/target.txt" })
+  vim.fn.writefile({ "task output" }, directory .. "/target.txt")
+  vim.fn.writefile({ "created" }, directory .. "/new.txt")
+  local record = finish_changes(Tracker, baseline)
+  local statuses = {}; for _, item in ipairs(record.files) do statuses[item.path] = item.status end
+  equal(statuses["target.txt"], "M"); equal(statuses["new.txt"], "A")
+  local completed, revert_error = false
+  Tracker.revert(record, function(err) revert_error, completed = err, true end)
+  wait_for(function() return completed end, "revert did not finish")
+  equal(revert_error, nil); equal(vim.fn.readfile(directory .. "/target.txt"), { "original" })
+  equal(vim.uv.fs_stat(directory .. "/new.txt"), nil)
+  vim.fn.delete(directory, "rf")
+end)
+
+test("safe reversal preserves pre-existing dirty worktree content", function()
+  local directory = git_fixture()
+  vim.fn.writefile({ "user change" }, directory .. "/target.txt")
+  local Tracker, baseline = capture_changes(directory)
+  vim.fn.writefile({ "task output" }, directory .. "/target.txt")
+  local record = finish_changes(Tracker, baseline)
+  equal(record.overlap, { "target.txt" })
+  local completed, revert_error = false
+  Tracker.revert(record, function(err) revert_error, completed = err, true end)
+  wait_for(function() return completed end)
+  equal(revert_error, nil); equal(vim.fn.readfile(directory .. "/target.txt"), { "user change" })
+  vim.fn.delete(directory, "rf")
+end)
+
+test("safe reversal handles an untracked-only task change", function()
+  local directory = git_fixture()
+  local Tracker, baseline = capture_changes(directory)
+  vim.fn.writefile({ "new task file" }, directory .. "/only-untracked.txt")
+  local record = finish_changes(Tracker, baseline)
+  equal(record.patch, "")
+  local completed, revert_error = false
+  Tracker.revert(record, function(err) revert_error, completed = err, true end)
+  wait_for(function() return completed end)
+  equal(revert_error, nil); equal(vim.uv.fs_stat(directory .. "/only-untracked.txt"), nil)
+  vim.fn.delete(directory, "rf")
+end)
+
+test("safe reversal refuses later file changes", function()
+  local directory = git_fixture()
+  local Tracker, baseline = capture_changes(directory)
+  vim.fn.writefile({ "task output" }, directory .. "/target.txt")
+  local record = finish_changes(Tracker, baseline)
+  vim.fn.writefile({ "later user edit" }, directory .. "/target.txt")
+  local completed, revert_error, conflicts = false
+  Tracker.revert(record, function(err, values) revert_error, conflicts, completed = err, values, true end)
+  wait_for(function() return completed end)
+  truthy(revert_error:match("unsafe revert refused")); equal(conflicts, { "target.txt" })
+  equal(vim.fn.readfile(directory .. "/target.txt"), { "later user edit" })
+  vim.fn.delete(directory, "rf")
+end)
+
+test("change tracking reports loaded buffer and disk divergence", function()
+  local directory = git_fixture()
+  local bufnr = vim.api.nvim_create_buf(true, false)
+  vim.api.nvim_buf_set_name(bufnr, directory .. "/target.txt")
+  vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, { "original" })
+  vim.bo[bufnr].modified = false
+  local Tracker, baseline = capture_changes(directory)
+  vim.fn.writefile({ "agent disk edit" }, directory .. "/target.txt")
+  local record = finish_changes(Tracker, baseline)
+  equal(record.buffer_conflicts, { "target.txt" })
+  vim.api.nvim_buf_delete(bufnr, { force = true }); vim.fn.delete(directory, "rf")
+end)
+
+test("review commands are registered", function()
+  require("acp_nvim.commands").setup()
+  for _, name in ipairs({ "AcpReview", "AcpReviewTask", "AcpReviewQueue" }) do equal(vim.fn.exists(":" .. name), 2) end
+end)
+
+test("review decisions persist on the task model", function()
+  local Model = require("acp_nvim.tasks.model")
+  local Review = require("acp_nvim.review.manager")
+  local task = queue_task("review-decision"); task.status = "needs_review"
+  task.result = { change_record = { kind = "filesystem", root = "/tmp", files = {}, post_hashes = {} } }
+  local touched = 0
+  local controller = { queue = { list = function() return { task } end, get = function(_, id) return id == task.id and task or nil end }, touch = function() touched = touched + 1 end }
+  truthy(Review.new(controller):accept(task.id))
+  equal(task.status, "completed"); equal(task.review.decision, "accepted"); equal(touched, 1)
+end)
+
 io.stdout:write(("1..%d\n"):format(count))
 if failures > 0 then
   io.stderr:write(("%d test(s) failed\n"):format(failures))

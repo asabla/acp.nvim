@@ -13,6 +13,8 @@ local Execution = require("acp_nvim.tasks.execution")
 local SessionActions = require("acp_nvim.sessions.actions")
 local SessionIndex = require("acp_nvim.sessions.index")
 local PermissionController = require("acp_nvim.permissions.controller")
+local ReviewManager = require("acp_nvim.review.manager")
+local review_ui = require("acp_nvim.ui.review")
 local input_ui = require("acp_nvim.ui.input")
 local queue_ui = require("acp_nvim.ui.queue")
 
@@ -270,6 +272,59 @@ function M.session_delete_local()
     local ok, err = M.sessions_index():remove(entry.provider, entry.session_id)
     if not ok then notify(err, vim.log.levels.ERROR) else notify("local session entry removed") end
   end)
+end
+
+local function review_actions(manager)
+  return {
+    accept = function(task)
+      local ok, err = manager:accept(task.id)
+      if not ok then notify(err, vim.log.levels.ERROR) else notify("task changes accepted"); review_ui.render() end
+    end,
+    needs_changes = function(task)
+      local ok, err = manager:needs_changes(task.id)
+      if not ok then notify(err, vim.log.levels.ERROR) else notify("task queued for another attempt"); review_ui.render() end
+    end,
+    revert = function(task)
+      vim.ui.select({ "Safely revert task changes", "Keep changes" }, { prompt = "Revert only if no later changes would be lost?" }, function(choice)
+        if choice ~= "Safely revert task changes" then return end
+        manager:revert(task.id, function(err, conflicts)
+          if err then notify(err .. (#conflicts > 0 and ": " .. table.concat(conflicts, ", ") or ""), vim.log.levels.ERROR)
+          else notify("task changes reverted safely"); review_ui.render() end
+        end)
+      end)
+    end,
+    transcript = function() M.transcript() end,
+    retry = function(task) M.task_retry(task.id) end,
+    followup = function(task)
+      vim.ui.input({ prompt = "Follow-up instruction: " }, function(instruction)
+        if not instruction or instruction:match("^%s*$") then return end
+        local current = Anchor.current(task.anchor)
+        if not current.bufnr then notify("cannot create follow-up: task anchor is not loaded", vim.log.levels.ERROR); return end
+        local anchor, err = Anchor.capture(current.bufnr, current.start_line, current.start_col, current.end_line, current.end_col, { label = " ACP queued" })
+        if not anchor then notify(err, vim.log.levels.ERROR); return end
+        local created; created, err = M.tasks(task.anchor.path):create({
+          anchor = anchor, instruction = instruction, provider = task.provider, session_policy = task.session_policy,
+        })
+        if not created then notify(err, vim.log.levels.ERROR) else notify("follow-up task queued") end
+      end)
+    end,
+  }
+end
+
+function M.review_open(mode, id)
+  local manager = ReviewManager.new(M.state.task_controller or M.tasks())
+  local tasks
+  if mode == "task" then
+    local task, err = manager:get(id ~= "" and id or nil)
+    if not task then notify(err, vim.log.levels.ERROR); return nil, err end
+    tasks = { task }
+  elseif mode == "queue" then tasks = manager:list(false)
+  else
+    local task = manager:latest()
+    if not task then local err = "no task change record is available"; notify(err, vim.log.levels.ERROR); return nil, err end
+    tasks = { task }
+  end
+  return review_ui.open(manager, tasks, review_actions(manager))
 end
 
 function M.apply_mappings()

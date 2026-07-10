@@ -120,17 +120,22 @@ function Queue:_dispatch()
     self.active_task_id = nil
     if task.status == "cancelled" then
       Model.finish_attempt(task, "cancelled", result or { error = execution_error })
+      task.result = result or task.result
     elseif execution_error then
       Model.finish_attempt(task, "failed", result or { error = execution_error })
       Model.transition(task, "failed", tostring(execution_error))
+      task.result = result or task.result
       if self.failure_policy == "pause" then
         self.state, self.pause_reason = "paused", "task failed: " .. tostring(execution_error)
       end
-    elseif self.review_policy == "after_each" or (type(result) == "table" and result.possible_buffer_conflict) then
+    elseif self.review_policy == "after_each" or self.review_policy == "after_queue"
+      or (type(result) == "table" and result.possible_buffer_conflict) then
       Model.finish_attempt(task, "needs_review", result)
       Model.transition(task, "needs_review")
       task.result = result
-      self.state, self.pause_reason = "paused", "task needs review"
+      if self.review_policy == "after_each" or (type(result) == "table" and result.possible_buffer_conflict) then
+        self.state, self.pause_reason = "paused", "task needs review"
+      end
     else
       Model.finish_attempt(task, "completed", result)
       Model.transition(task, "completed")

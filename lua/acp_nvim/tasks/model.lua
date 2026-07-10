@@ -17,6 +17,7 @@ local M = {}
 ---@field result table|nil
 ---@field attempts table[]
 ---@field metadata table
+---@field review table|nil
 
 M.statuses = {
   draft = true, queued = true, blocked = true, running = true,
@@ -31,7 +32,7 @@ M.transitions = {
   running = { waiting_permission = true, needs_review = true, completed = true, failed = true, cancelled = true, stale = true },
   waiting_permission = { running = true, failed = true, cancelled = true },
   needs_review = { completed = true, queued = true, cancelled = true },
-  completed = { queued = true },
+  completed = { queued = true, cancelled = true },
   failed = { queued = true, cancelled = true },
   cancelled = { queued = true },
   stale = { queued = true, cancelled = true },
@@ -64,6 +65,7 @@ function M.new(opts)
     result = opts.result,
     attempts = opts.attempts or {},
     metadata = opts.metadata or {},
+    review = opts.review,
   }
 end
 

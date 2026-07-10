@@ -2,6 +2,7 @@ local Anchor = require("acp_nvim.tasks.anchor")
 local agents = require("acp_nvim.agents")
 local input_ui = require("acp_nvim.ui.input")
 local queue_ui = require("acp_nvim.ui.queue")
+local ReviewManager = require("acp_nvim.review.manager")
 
 local M = {}
 
@@ -111,7 +112,10 @@ function M.open(app, notify)
       end)
     end,
     approve = function(id)
-      if id then local ok, err = controller.queue:approve(id); if result(notify, ok, err, "task marked reviewed") then M.resume(app, notify) end end
+      if id then
+        local ok, err = ReviewManager.new(controller):accept(id)
+        if result(notify, ok, err, "task changes accepted") and controller.queue.state == "paused" and controller.queue.pause_reason == "task needs review" then M.resume(app, notify) end
+      end
     end,
     transcript = function() app.transcript() end,
   })

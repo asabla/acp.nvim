@@ -68,8 +68,9 @@ function M.resolve(opts)
     return nil, "queue.concurrency must be 1"
   end
   if config.queue.failure_policy ~= "pause" then return nil, "queue.failure_policy must be 'pause'" end
-  if config.queue.review_policy ~= "after_each" and config.queue.review_policy ~= "none" then
-    return nil, "queue.review_policy must be 'after_each' or 'none'"
+  if config.queue.review_policy == "none" then config.queue.review_policy = "never" end
+  if config.queue.review_policy ~= "after_each" and config.queue.review_policy ~= "after_queue" and config.queue.review_policy ~= "never" then
+    return nil, "queue.review_policy must be 'after_each', 'after_queue', or 'never'"
   end
   if config.queue.session_policy ~= "new_per_task" and config.queue.session_policy ~= "current" then
     return nil, "queue.session_policy must be 'new_per_task' or 'current'"
