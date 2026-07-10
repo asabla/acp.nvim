@@ -66,6 +66,7 @@ require("acp_nvim").setup({
   default_agent = "opencode",
   log_level = "warn",
   immediate_session_policy = "new",
+  reload_changed_buffers = false,
   transcript_cache = true,
   -- Optional: function(entries, callback, opts) ... end
   session_picker = false,
@@ -170,6 +171,8 @@ Use `:AcpReview`, `:AcpReviewTask [id]`, or `:AcpReviewQueue`. Review-buffer key
 | `R` / `f` | Rerun / create follow-up task |
 
 A Git revert reverse-applies the retained task patch only when current hashes still match task output and loaded buffers do not diverge. It restores pre-existing dirty content rather than resetting to HEAD. Later edits, changed staging state, missing/oversized patch data, or buffer conflicts cause a clear refusal. The plugin never uses `git reset --hard`. Non-Git projects restore only bounded files whose hashes and retained contents can be verified.
+
+Set `reload_changed_buffers = true` to reload loaded buffers after a range action or harness run changes their files on disk. Reload happens after authoritative change detection and before review. Only unmodified buffers whose changedticks still match the task baseline are reloaded; buffers with unsaved or concurrent edits and deleted files are preserved and remain visible as review conflicts.
 
 ## Commands
 

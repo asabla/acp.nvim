@@ -90,6 +90,9 @@ test("configuration rejects malformed and unknown agent commands", function()
   equal(resolved, nil); truthy(err:match("not configured"))
   resolved = assert(config.resolve())
   equal(resolved.agents.codex.command, { "pnpm", "dlx", "@agentclientprotocol/codex-acp" })
+  equal(resolved.reload_changed_buffers, false)
+  resolved, err = config.resolve({ reload_changed_buffers = "yes" })
+  equal(resolved, nil); truthy(err:match("reload_changed_buffers"))
 end)
 
 test("ACP client capabilities encode as an empty JSON object", function()
@@ -995,6 +998,36 @@ test("change tracking reports loaded buffer and disk divergence", function()
   local record = finish_changes(Tracker, baseline)
   equal(record.buffer_conflicts, { "target.txt" })
   vim.api.nvim_buf_delete(bufnr, { force = true }); vim.fn.delete(directory, "rf")
+end)
+
+test("buffer reload refreshes unchanged loaded buffers and preserves unsaved ones", function()
+  local Reloader = require("acp_nvim.review.buffer_reloader")
+  local directory = vim.fn.tempname(); vim.fn.mkdir(directory, "p")
+  local clean_path, dirty_path = directory .. "/clean.lua", directory .. "/dirty.lua"
+  vim.fn.writefile({ "clean before" }, clean_path)
+  vim.fn.writefile({ "dirty before" }, dirty_path)
+  local clean = vim.fn.bufadd(clean_path); vim.fn.bufload(clean)
+  local dirty = vim.fn.bufadd(dirty_path); vim.fn.bufload(dirty)
+  local baseline = { buffers = {
+    ["clean.lua"] = { bufnr = clean, changedtick = vim.api.nvim_buf_get_changedtick(clean), modified = false },
+    ["dirty.lua"] = { bufnr = dirty, changedtick = vim.api.nvim_buf_get_changedtick(dirty), modified = false },
+  } }
+  vim.api.nvim_buf_set_lines(dirty, 0, -1, false, { "local unsaved" })
+  vim.fn.writefile({ "clean after" }, clean_path)
+  vim.fn.writefile({ "dirty after" }, dirty_path)
+  local record = {
+    root = directory,
+    files = { { path = "clean.lua", status = "M" }, { path = "dirty.lua", status = "M" } },
+    buffer_conflicts = { "clean.lua", "dirty.lua" },
+  }
+  local result = Reloader.reload(record, baseline)
+  equal(result.reloaded, { "clean.lua" })
+  equal(result.skipped, { { path = "dirty.lua", reason = "buffer has unsaved changes" } })
+  equal(vim.api.nvim_buf_get_lines(clean, 0, -1, false), { "clean after" })
+  equal(vim.api.nvim_buf_get_lines(dirty, 0, -1, false), { "local unsaved" })
+  equal(record.buffer_conflicts, { "dirty.lua" })
+  vim.api.nvim_buf_delete(clean, { force = true }); vim.api.nvim_buf_delete(dirty, { force = true })
+  vim.fn.delete(directory, "rf")
 end)
 
 test("review commands are registered", function()

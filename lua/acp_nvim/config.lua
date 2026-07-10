@@ -9,6 +9,7 @@ local defaults = {
   log_level = "warn",
   request_timeout = 30000,
   immediate_session_policy = "new",
+  reload_changed_buffers = false,
   transcript_cache = true,
   session_picker = false,
   queue = {
@@ -79,6 +80,7 @@ function M.resolve(opts)
   if config.immediate_session_policy ~= "new" and config.immediate_session_policy ~= "current" then
     return nil, "immediate_session_policy must be 'new' or 'current'"
   end
+  if type(config.reload_changed_buffers) ~= "boolean" then return nil, "reload_changed_buffers must be boolean" end
   if type(config.transcript_cache) ~= "boolean" then return nil, "transcript_cache must be boolean" end
   if config.session_picker ~= false and type(config.session_picker) ~= "function" then
     return nil, "session_picker must be false or a function"

@@ -1,6 +1,7 @@
 local Anchor = require("acp_nvim.tasks.anchor")
 local Prompt = require("acp_nvim.tasks.prompt")
 local ChangeTracker = require("acp_nvim.review.change_tracker")
+local BufferReloader = require("acp_nvim.review.buffer_reloader")
 local Reported = require("acp_nvim.review.reported")
 
 local M = {}
@@ -44,6 +45,16 @@ function M.run(app, task, done)
             end
           end
           ChangeTracker.finish(change_baseline, function(change_record)
+            local buffer_reload = { reloaded = {}, skipped = {} }
+            if app.config.reload_changed_buffers then
+              buffer_reload = BufferReloader.reload(change_record, change_baseline)
+              if #buffer_reload.reloaded > 0 then
+                app.notify(("reloaded %d changed buffer%s"):format(
+                  #buffer_reload.reloaded,
+                  #buffer_reload.reloaded == 1 and "" or "s"
+                ))
+              end
+            end
             local events = {}
             for index = transcript_start + 1, #app.state.transcript.entries do events[#events + 1] = app.state.transcript.entries[index] end
             local reported = Reported.extract(events, task.project_root)
@@ -51,6 +62,7 @@ function M.run(app, task, done)
               prompt_result = result, change_record = change_record, reported = reported,
               discrepancies = Reported.compare(reported, change_record),
               prompt_metadata = { buffer_changedticks = prompt_meta.buffer_changedticks, diagnostics = prompt_meta.diagnostics },
+              buffer_reload = buffer_reload,
               possible_buffer_conflict = conflict or #(change_record.buffer_conflicts or {}) > 0,
             }
             if task_result.possible_buffer_conflict then
