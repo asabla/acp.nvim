@@ -90,6 +90,122 @@ test("configuration rejects malformed and unknown agent commands", function()
   equal(resolved, nil); truthy(err:match("not configured"))
 end)
 
+local function fixture_buffer(lines)
+  local path = vim.fn.tempname() .. ".lua"
+  vim.fn.writefile(lines, path)
+  local bufnr = vim.api.nvim_create_buf(true, false)
+  vim.api.nvim_buf_set_name(bufnr, path)
+  vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, lines)
+  return bufnr, path
+end
+
+local function cleanup_buffer(bufnr, path)
+  if vim.api.nvim_buf_is_valid(bufnr) then vim.api.nvim_buf_delete(bufnr, { force = true }) end
+  vim.fn.delete(path)
+end
+
+test("anchor captures a zero-based end-exclusive range", function()
+  local Anchor = require("acp_nvim.tasks.anchor")
+  local bufnr, path = fixture_buffer({ "local one = 1", "local two = 2", "return one + two" })
+  local anchor = assert(Anchor.capture(bufnr, 1, 6, 1, 9))
+  equal(anchor.start_line, 1); equal(anchor.start_col, 6)
+  equal(anchor.end_line, 1); equal(anchor.end_col, 9)
+  equal(anchor.selected_text, "two")
+  equal(anchor.selected_hash, vim.fn.sha256("two"))
+  cleanup_buffer(bufnr, path)
+end)
+
+test("anchor extmark moves with buffer edits", function()
+  local Anchor = require("acp_nvim.tasks.anchor")
+  local bufnr, path = fixture_buffer({ "first", "target", "last" })
+  local anchor = assert(Anchor.capture(bufnr, 1, 0, 1, 6))
+  vim.api.nvim_buf_set_lines(bufnr, 0, 0, false, { "inserted" })
+  local current = Anchor.current(anchor, bufnr)
+  equal(current.start_line, 2); equal(current.text, "target")
+  cleanup_buffer(bufnr, path)
+end)
+
+test("anchor restores at its exact original location", function()
+  local Anchor = require("acp_nvim.tasks.anchor")
+  local bufnr, path = fixture_buffer({ "before", "target()", "after" })
+  local anchor = assert(Anchor.capture(bufnr, 1, 0, 1, 8))
+  Anchor.detach(anchor)
+  truthy(Anchor.restore(anchor, { bufnr = bufnr }))
+  equal(anchor.start_line, 1)
+  cleanup_buffer(bufnr, path)
+end)
+
+test("anchor restores a nearby moved selection", function()
+  local Anchor = require("acp_nvim.tasks.anchor")
+  local bufnr, path = fixture_buffer({ "before", "target()", "after" })
+  local anchor = assert(Anchor.capture(bufnr, 1, 0, 1, 8))
+  Anchor.detach(anchor)
+  vim.api.nvim_buf_set_lines(bufnr, 0, 0, false, { "new line" })
+  truthy(Anchor.restore(anchor, { bufnr = bufnr }))
+  equal(anchor.start_line, 2)
+  cleanup_buffer(bufnr, path)
+end)
+
+test("anchor context disambiguates duplicate selected text", function()
+  local Anchor = require("acp_nvim.tasks.anchor")
+  local bufnr, path = fixture_buffer({ "first context", "same()", "middle", "second context", "same()", "tail" })
+  local anchor = assert(Anchor.capture(bufnr, 4, 0, 4, 6))
+  Anchor.detach(anchor)
+  anchor.start_line, anchor.end_line = 20, 20
+  truthy(Anchor.restore(anchor, { bufnr = bufnr, nearby_lines = 100 }))
+  equal(anchor.start_line, 4)
+  cleanup_buffer(bufnr, path)
+end)
+
+test("unresolved anchors become detectable as stale", function()
+  local Anchor = require("acp_nvim.tasks.anchor")
+  local bufnr, path = fixture_buffer({ "before", "target()", "after" })
+  local anchor = assert(Anchor.capture(bufnr, 1, 0, 1, 8))
+  Anchor.detach(anchor)
+  vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, { "selection was removed" })
+  local ok, err = Anchor.restore(anchor, { bufnr = bufnr })
+  equal(ok, nil); truthy(err:match("could not be located"))
+  cleanup_buffer(bufnr, path)
+end)
+
+test("task model enforces transitions and preserves attempts", function()
+  local Model = require("acp_nvim.tasks.model")
+  local task = Model.new({ project_root = "/tmp/project", instruction = "change it", provider = "fake" })
+  truthy(Model.transition(task, "queued"))
+  local ok, err = Model.transition(task, "completed")
+  equal(ok, nil); truthy(err:match("invalid task transition"))
+  truthy(Model.transition(task, "running"))
+  local first = Model.begin_attempt(task)
+  Model.finish_attempt(task, "failed", { error = "boom" })
+  truthy(Model.transition(task, "failed", "boom"))
+  truthy(Model.transition(task, "queued"))
+  Model.begin_attempt(task)
+  equal(#task.attempts, 2); equal(first.status, "failed")
+end)
+
+test("persistence atomically restores anchors and handles corruption", function()
+  local Persistence = require("acp_nvim.persistence")
+  local Anchor = require("acp_nvim.tasks.anchor")
+  local state_dir = vim.fn.tempname()
+  local store = Persistence.new({ base_dir = state_dir })
+  local root = "/tmp/acp-project"
+  local anchor = {
+    path = "/tmp/file.lua", start_line = 0, start_col = 0, end_line = 0, end_col = 6,
+    selected_text = "target", selected_hash = vim.fn.sha256("target"), context_before = {}, context_after = {},
+    extmark_id = 42, buffer_changedtick = 9,
+  }
+  truthy(store:save_tasks(root, { { id = "one", anchor = Anchor.serializable(anchor) } }))
+  local loaded = store:load_tasks(root)
+  equal(loaded[1].anchor.selected_text, "target")
+  equal(loaded[1].anchor.extmark_id, nil)
+  equal(#vim.fn.glob(store:project_dir(root) .. "/*.tmp-*", false, true), 0)
+  vim.fn.writefile({ "not json" }, store:path(root, "tasks"))
+  local recovered, err = store:load_tasks(root)
+  equal(recovered, {}); truthy(err:match("corrupt"))
+  truthy(#vim.fn.glob(store:project_dir(root) .. "/tasks.json.corrupt-*", false, true) == 1)
+  vim.fn.delete(state_dir, "rf")
+end)
+
 local function new_connection(on_event)
   local Connection = require("acp_nvim.transport.connection")
   return Connection.new({
