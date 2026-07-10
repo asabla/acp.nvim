@@ -1,6 +1,6 @@
 # acp.nvim
 
-`acp.nvim` is an early Neovim client for code-oriented work with agents that implement the [Agent Client Protocol (ACP)](https://agentclientprotocol.com/). It provides anchored instructions, persistent sequential queues, session discovery, explicit permission decisions, streamed transcripts, and authoritative change review. It is intentionally not a general-purpose chat UI.
+`acp.nvim` is an early Neovim client for code-oriented work with agents that implement the [Agent Client Protocol (ACP)](https://agentclientprotocol.com/). It provides anchored context selection, one-shot harness runs, session discovery, explicit permission decisions, streamed transcripts, and authoritative change review. It is intentionally not a general-purpose chat UI.
 
 ## Requirements
 
@@ -40,17 +40,15 @@ require("acp_nvim").setup({
   -- Optional: function(entries, callback, opts) ... end
   session_picker = false,
   queue = {
-    concurrency = 1,
-    failure_policy = "pause",
-    review_policy = "after_each", -- "after_each", "after_queue", or "never"
-    session_policy = "new_per_task",
+    review_policy = "after_each", -- "after_each", "after_queue" (non-blocking), or "never"
+    session_policy = "new",       -- "new" or "current"
   },
   -- No mappings are installed unless configured.
   mappings = {
     act = "<leader>aa",       -- Visual mode
-    queue = "<leader>aq",     -- Visual mode
-    open_queue = "<leader>ao",
-    start_queue = "<leader>as",
+    context = "<leader>aq",       -- Visual mode
+    open_context = "<leader>ao",
+    run = "<leader>as",
     cancel_task = "<leader>ac",
   },
 })
@@ -58,16 +56,15 @@ require("acp_nvim").setup({
 
 Either agent command can be replaced with any ACP-compatible stdio command. Commands must be non-empty lists of non-empty strings.
 
+The `queue` configuration key and `AcpQueue*` commands remain for compatibility, but they now configure and operate the single-run context harness; they do not enable sequential dispatch.
+
 Supported agents are OpenCode (`opencode acp`) and Codex through a configurable adapter (default: `pnpm dlx @agentclientprotocol/codex-acp`). Claude Code is not supported.
 
 ## Anchored code actions
 
-Select one or more lines and run `:'<,'>AcpAct` to execute an instruction immediately, or `:'<,'>AcpQueue` to retain it for sequential execution. Both open a multiline floating editor:
+`:'<,'>AcpAct` is the immediate single-range workflow. It opens a multiline instruction editor; `<C-s>` submits, `<C-a>` changes agent in Normal mode, and `<Esc>` or `q` cancels.
 
-- `<C-s>` submits and runs.
-- `<C-q>` submits to the queue.
-- `<C-a>` selects another configured agent in Normal mode.
-- `<Esc>` or `q` cancels in Normal mode.
+`:'<,'>AcpContext` marks a range as relevant context without asking for an instruction or starting an agent. Repeat it while navigating any buffers in the project. `:'<,'>AcpQueue` is retained as a compatibility alias with the same context-selection behavior.
 
 Positions are zero-based and end-exclusive internally. Loaded buffers use moving extmarks with unobtrusive virtual text. Persisted anchors retain selected text, a hash, and nearby context. Restoration tries the original position, nearby exact matches, then the full file with context-based duplicate disambiguation. An unresolved anchor becomes `stale` and is never dispatched automatically.
 
@@ -79,33 +76,36 @@ vim.keymap.set("n", "<leader>aa", function()
 end, { expr = true, desc = "Act on code motion" })
 
 vim.keymap.set("n", "<leader>aq", function()
-  return require("acp_nvim").operator_queue()
-end, { expr = true, desc = "Queue code motion" })
+  return require("acp_nvim").operator_context()
+end, { expr = true, desc = "Add code motion to ACP context" })
 ```
 
-## Task queue
+## Harness context workflow
 
-Only one editing task runs at a time. The persistent queue pauses after failures, stale anchors, unresolved permissions, and buffer conflicts. Review policies are:
+The context set is persistent and separate from execution history:
 
-- `after_each`: pause after every successful task until accepted.
-- `after_queue`: run all eligible tasks, then leave their results awaiting review.
-- `never`: complete without forcing review while retaining change records.
+1. Navigate relevant files and mark ranges with `:AcpContext` or an operator mapping.
+2. Inspect the complete set with `:AcpContextOpen`.
+3. Run `:AcpRun` and enter one shared instruction plus the agent.
+4. The plugin builds one prompt containing every current range and sends one ACP prompt in one session.
+5. Review the resulting task normally. The context set remains available for another iteration until explicitly cleared.
 
-`:AcpQueueOpen` displays status, instruction, target, agent, session, time, attempts, dependencies, and errors. Its local keys are:
+There is no per-range instruction and no sequential dispatch. A second pending harness run is refused. A stale or empty context blocks the combined run until it is removed or re-anchored. Unsaved buffer contents are read when the final prompt is constructed.
+
+`:AcpContextOpen` (`:AcpQueueOpen` compatibility alias) displays every selected range and the single active run:
 
 | Key | Action |
 | --- | --- |
-| `s` / `p` | Start or resume / pause queue |
-| `c` | Cancel active task |
-| `r` / `d` | Retry / delete selected task |
-| `K` / `J` | Move task up / down |
-| `<CR>` | Jump to anchor |
-| `e` / `gA` | Edit instruction / change agent |
-| `R` | Re-anchor a stale task |
-| `x` | Accept reviewed changes and continue |
+| `s` | Enter one instruction and run with all contexts |
+| `c` | Cancel the active harness run |
+| `d` | Remove selected context |
+| `K` / `J` | Reorder context in the generated prompt |
+| `<CR>` | Jump to selected context |
+| `R` | Re-anchor selected context |
+| `C` | Confirm and clear the context set |
 | `t` | Open transcript |
 
-Dependencies are stored in the task model; incomplete dependencies remain `blocked`.
+Review policy `after_each` blocks another context run until the previous result is accepted. `after_queue` is retained for configuration compatibility and behaves as non-blocking review for the single run. `never` records changes without requiring review.
 
 ## Sessions
 
@@ -119,7 +119,7 @@ Set `transcript_cache = false` to disable new caches. For an optional installed 
 
 Permission requests open a buffer showing agent, session, tool, operation, proposed command, working directory, affected files, and rationale. Keys are `a` allow once, `s` allow for this session, `d` deny, `c` deny and cancel the task, and `t` open transcript.
 
-Session decisions are memory-only and cleared when the session ends. Destructive or security-sensitive operations are never approved from remembered decisions. Provider-wide `allow_always` and `reject_always` options are never selected. Persisted permission history is bounded and omits commands, environments, and session approvals. Queue dispatch pauses while a permission is unresolved.
+Session decisions are memory-only and cleared when the session ends. Destructive or security-sensitive operations are never approved from remembered decisions. Provider-wide `allow_always` and `reject_always` options are never selected. Persisted permission history is bounded and omits commands, environments, and session approvals. The active harness remains waiting while a permission is unresolved.
 
 ## Change review
 
@@ -143,8 +143,10 @@ A Git revert reverse-applies the retained task patch only when current hashes st
 
 - `:AcpStart [agent]`, `:AcpStop`, `:AcpStatus`
 - `:AcpPrompt`, `:AcpCancel`, `:AcpTranscript`
-- `:[range]AcpAct`, `:[range]AcpQueue`
-- `:AcpQueueOpen`, `:AcpQueueStart`, `:AcpQueuePause`, `:AcpQueueResume`, `:AcpQueueClear`
+- `:[range]AcpAct`
+- `:[range]AcpContext`, `:AcpContextOpen`, `:AcpContextClear`, `:AcpRun`
+- Compatibility aliases: `:[range]AcpQueue`, `:AcpQueueOpen`, `:AcpQueueStart`, `:AcpQueueClear`
+- `:AcpQueuePause` and `:AcpQueueResume` now explain the one-prompt workflow; ACP prompts cannot be paused
 - `:AcpTaskCancel [id]`, `:AcpTaskRetry [id]`
 - `:AcpSessions`, `:AcpSessionNew [agent]`, `:AcpSessionLoad`, `:AcpSessionResume`, `:AcpSessionDeleteLocal`
 - `:AcpReview`, `:AcpReviewTask [id]`, `:AcpReviewQueue`
@@ -161,7 +163,7 @@ transcripts/<session-hash>.json
 permissions.json
 ```
 
-Writes use a temporary file and atomic rename. Corrupt files are moved aside; older-schema project files are backed up before an unsupported migration is refused. Task attempts, change records, retained safe patches, review decisions, session metadata, and optional transcripts survive restart. Unsaved buffers are never overwritten automatically.
+Writes use a temporary file and atomic rename. Corrupt files are moved aside; older-schema project files are backed up before an unsupported migration is refused. Context sets, task attempts, change records, retained safe patches, review decisions, session metadata, and optional transcripts survive restart. Legacy pending per-range tasks are converted to context selections and are never dispatched sequentially. Unsaved buffers are never overwritten automatically.
 
 ## Tests
 
@@ -171,12 +173,12 @@ The suite requires neither real agent:
 pnpm test
 ```
 
-It covers transport/framing, anchors, persistence, unsaved-buffer prompts, queues, session discovery/load/resume, transcript restoration, permissions, Git baselines, dirty-worktree preservation, authoritative changes, buffer divergence, safe/unsafe reversal, review policies, metadata discrepancies, deterministic buffers, and fake-agent integration.
+It covers transport/framing, anchors, persistent context sets, multi-file prompt aggregation, unsaved buffers, legacy queue migration, single-run enforcement, session discovery/load/resume, transcript restoration, permissions, Git baselines, dirty-worktree preservation, authoritative changes, buffer divergence, safe/unsafe reversal, review policies, deterministic buffers, and fake-agent integration.
 
 ## Current limitations
 
 - Text prompts only; no embedded resources, images, or audio.
-- One active ACP connection and one editing task per working tree.
+- One active ACP connection and one harness run per working tree; no parallel or sequential batch dispatcher.
 - Session features depend on advertised capabilities; local entries can become stale and provider-side deletion is unavailable.
 - Permission requests require a one-shot provider option; permanent provider choices are deliberately ignored.
 - Non-Git tracking is bounded to 200 files, eight directory levels, and 1 MiB per retained file; changes beyond that snapshot may not be detected or reversible.
