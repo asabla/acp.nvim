@@ -92,7 +92,7 @@ Supported agents are OpenCode (`opencode acp`) and Codex through a configurable 
 
 ## Anchored code actions
 
-`:'<,'>AcpAct` is the immediate single-range workflow. It opens a multiline instruction editor; `<C-s>` submits, `<C-a>` changes agent in Normal mode, and `<Esc>` or `q` cancels.
+`:'<,'>AcpAct` is the default single-range workflow. It retains the selected range in the reusable context set and immediately opens a multiline instruction editor labelled with that file and line range. The submitted instruction runs against that range only; previously collected context is not included. `<C-s>` submits, `<C-a>` changes agent in Normal mode, and `<Esc>` or `q` closes the editor while leaving the range available as context.
 
 `:'<,'>AcpContext` marks a range as relevant context without asking for an instruction or starting an agent. Repeat it while navigating any buffers in the project. `:'<,'>AcpQueue` is retained as a compatibility alias with the same context-selection behavior.
 
@@ -112,7 +112,7 @@ end, { expr = true, desc = "Add code motion to ACP context" })
 
 ## Harness context workflow
 
-The context set is persistent and separate from execution history:
+Use the harness when one instruction needs multiple ranges. The context set is persistent and separate from execution history:
 
 1. Navigate relevant files and mark ranges with `:AcpContext` or an operator mapping.
 2. Inspect the complete set with `:AcpContextOpen`.
@@ -120,7 +120,9 @@ The context set is persistent and separate from execution history:
 4. The plugin builds one prompt containing every current range and sends one ACP prompt in one session.
 5. Review the resulting task normally. The context set remains available for another iteration until explicitly cleared.
 
-There is no per-range instruction and no sequential dispatch. A second pending harness run is refused. A stale or empty context blocks the combined run until it is removed or re-anchored. Unsaved buffer contents are read when the final prompt is constructed.
+The context set itself does not store per-range instructions: `AcpAct` creates a separate single-range task, while `AcpRun` creates one task from the complete context set. There is no sequential dispatch. A second pending harness run is refused. A stale or empty context blocks the combined run until it is removed or re-anchored. Unsaved buffer contents are read when the final prompt is constructed.
+
+`:AcpContextOpen` renders each selection as a line-preserving code box with source line numbers. Selections longer than 20 lines show their first and last ten lines with an omitted-line count instead of being flattened into a single preview.
 
 `:AcpContextOpen` (`:AcpQueueOpen` compatibility alias) displays every selected range and the single active run:
 
