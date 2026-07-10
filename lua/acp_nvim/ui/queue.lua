@@ -2,8 +2,14 @@ local Anchor = require("acp_nvim.tasks.anchor")
 
 local M = { buffer = nil, window = nil, controller = nil, actions = nil, line_to_id = {}, subscriptions = {} }
 
+local function display_text(value)
+  if value == nil then return "" end
+  if type(value) == "string" then return value end
+  return vim.inspect(value)
+end
+
 local function short(text, width)
-  text = (text or ""):gsub("%s+", " ")
+  text = display_text(text):gsub("%s+", " ")
   return #text > width and text:sub(1, width - 1) .. "…" or text
 end
 
@@ -17,7 +23,7 @@ local function display_path(path, root)
 end
 
 local function code_preview(text, start_line)
-  local source = vim.split(text or "", "\n", { plain = true })
+  local source = vim.split(display_text(text), "\n", { plain = true })
   local shown = {}
   if #source <= 20 then
     for index, line in ipairs(source) do shown[#shown + 1] = { number = start_line + index, text = line } end

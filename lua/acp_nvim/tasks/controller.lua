@@ -107,7 +107,8 @@ function Controller:restore_all(bufnr)
   for _, entry in ipairs(self.contexts) do
     if not bufnr or vim.fs.normalize(vim.api.nvim_buf_get_name(bufnr)) == entry.anchor.path then
       local ok, err = Anchor.restore(entry.anchor, { bufnr = bufnr, label = " ACP context" })
-      entry.status, entry.error = ok and "ready" or "stale", ok and nil or err
+      if ok then entry.status, entry.error = "ready", nil
+      else entry.status, entry.error = "stale", tostring(err) end
     end
   end
   for _, task in ipairs(self.queue:list()) do
@@ -179,7 +180,8 @@ function Controller:validate_contexts()
     if current.bufnr and entry.anchor.extmark_id then
       ok, err = current.text ~= "", current.text == "" and "selected range became empty" or nil
     else ok, err = Anchor.restore(entry.anchor, { label = " ACP context" }) end
-    entry.status, entry.error = ok and "ready" or "stale", ok and nil or err
+    if ok then entry.status, entry.error = "ready", nil
+    else entry.status, entry.error = "stale", tostring(err) end
     if not ok then self:_changed(); return nil, ("context %d is stale: %s; re-anchor or remove it before starting"):format(index, err) end
   end
   return true

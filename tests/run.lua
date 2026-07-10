@@ -547,12 +547,15 @@ test("controller persists a context set without scheduling selections", function
     root = root, store = store, queue_config = { failure_policy = "pause", review_policy = "none" }, execute = function() end,
   })
   local context = controller:add_context(assert(Anchor.capture(bufnr, 1, 0, 1, 6)))
+  context.error = { start_line = 1, end_line = 1 }
+  controller:touch()
   local restored = Controller.new({
     root = root, store = store, queue_config = { failure_policy = "pause", review_policy = "none" }, execute = function() end,
   })
   equal(#restored.contexts, 1); equal(restored.contexts[1].id, context.id)
   equal(restored.contexts[1].anchor.selected_text, "target")
   truthy(restored.contexts[1].anchor.extmark_id)
+  equal(restored.contexts[1].status, "ready"); equal(restored.contexts[1].error, nil)
   equal(restored.queue.active_task_id, nil); equal(#restored.queue:list(), 0)
   cleanup_buffer(bufnr, path); vim.fn.delete(state_dir, "rf")
 end)
@@ -723,13 +726,15 @@ test("context UI renders line-preserving code boxes for selected ranges", functi
     queue_config = { failure_policy = "pause", review_policy = "none" }, execute = function() end,
   })
   local bufnr, path = fixture_buffer({ "before", "first selected", "second selected", "after" })
-  controller:add_context(assert(require("acp_nvim.tasks.anchor").capture(bufnr, 1, 0, 2, 15)))
+  local context = controller:add_context(assert(require("acp_nvim.tasks.anchor").capture(bufnr, 1, 0, 2, 15)))
+  context.error = { start_line = 1, end_line = 2 }
   local buf = QueueUi.open(controller, {})
   local rendered = table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "\n")
   truthy(rendered:match("ACP Harness Context")); truthy(rendered:match("selected: 1"))
   truthy(rendered:match("┌─ selected code", 1, true))
   truthy(rendered:match("2 │ first selected", 1, true))
   truthy(rendered:match("3 │ second selected", 1, true))
+  truthy(rendered:match("error: {", 1, true))
   equal(rendered:match("first selected second selected", 1, true), nil)
   for _, win in ipairs(vim.fn.win_findbuf(buf)) do vim.api.nvim_win_close(win, true) end
   if vim.api.nvim_buf_is_valid(buf) then vim.api.nvim_buf_delete(buf, { force = true }) end
