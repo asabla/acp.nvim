@@ -21,7 +21,7 @@ local function buffer_baselines(task)
 end
 
 function M.run(app, task, done)
-  local prompt, prompt_meta = Prompt.build(task)
+  local prompt, prompt_meta = Prompt.build(task, app.config.prompt)
   if not prompt then done(prompt_meta); return end
   local target_buffer_baselines = buffer_baselines(task)
   local relevant_paths, seen_paths = {}, {}

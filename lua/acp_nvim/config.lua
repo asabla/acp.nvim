@@ -12,6 +12,11 @@ local defaults = {
   reload_changed_buffers = false,
   transcript_cache = true,
   session_picker = false,
+  prompt = {
+    scope = "selection",
+    extra_instructions = "",
+    transform = false,
+  },
   queue = {
     review_policy = "after_each",
     session_policy = "new",
@@ -83,6 +88,14 @@ function M.resolve(opts)
   end
   if type(config.reload_changed_buffers) ~= "boolean" then return nil, "reload_changed_buffers must be boolean" end
   if type(config.transcript_cache) ~= "boolean" then return nil, "transcript_cache must be boolean" end
+  if type(config.prompt) ~= "table" then return nil, "prompt must be a table" end
+  if config.prompt.scope ~= "selection" and config.prompt.scope ~= "related" then
+    return nil, "prompt.scope must be 'selection' or 'related'"
+  end
+  if type(config.prompt.extra_instructions) ~= "string" then return nil, "prompt.extra_instructions must be a string" end
+  if config.prompt.transform ~= false and type(config.prompt.transform) ~= "function" then
+    return nil, "prompt.transform must be false or a function"
+  end
   if config.session_picker ~= false and type(config.session_picker) ~= "function" then
     return nil, "session_picker must be false or a function"
   end

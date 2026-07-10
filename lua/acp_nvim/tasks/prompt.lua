@@ -42,7 +42,8 @@ local function diagnostics(range)
   return found
 end
 
-function M.build(task)
+function M.build(task, opts)
+  opts = opts or {}
   local anchors = task.anchors or (task.anchor and { task.anchor }) or {}
   if #anchors == 0 then return nil, "task has no code context" end
   local has_primary = task.metadata and task.metadata.primary_context
@@ -80,22 +81,43 @@ function M.build(task)
     vim.list_extend(metadata.diagnostics, diagnostic_lines)
     if range.bufnr then metadata.buffer_changedticks[anchor.path] = vim.api.nvim_buf_get_changedtick(range.bufnr) end
   end
-  local context_constraint = has_primary
-      and "- Apply the instruction to the primary target; use supporting contexts only where relevant to complete it correctly."
-    or "- Treat all selected contexts as parts of one task, not as separate instructions."
+  local strict_scope = opts.scope ~= "related"
+  local context_constraint
+  if strict_scope and has_primary then
+    context_constraint = "- Modify only the selected lines in the primary target. Supporting contexts are read-only unless they have their own explicit instruction."
+  elseif strict_scope then
+    context_constraint = "- Treat every selected range as a strict edit boundary. Modify only lines inside those ranges."
+  elseif has_primary then
+    context_constraint = "- Apply the instruction to the primary target; use supporting contexts only where relevant to complete it correctly."
+  else
+    context_constraint = "- Treat all selected contexts as parts of one task, not as separate instructions."
+  end
   vim.list_extend(parts, {
     "",
     "## Constraints",
     context_constraint,
     "- Honor each context-specific instruction where one is present.",
-    "- Focus changes on these contexts and directly related helpers only.",
+    strict_scope and "- Do not edit surrounding lines, related helpers, or other files. If the task cannot be completed within the selected boundaries, stop and explain why."
+      or "- Focus changes on these contexts and directly related helpers only.",
     "- Preserve unrelated user changes and do not overwrite unsaved editor buffers.",
     "- Run the relevant tests or checks for the change.",
     "- Finish by reporting changed files and tests run.",
   })
+  if opts.extra_instructions ~= "" then
+    vim.list_extend(parts, { "", "## Additional client instructions", opts.extra_instructions })
+  end
   metadata.range = metadata.contexts[1].range
   metadata.buffer_changedtick = metadata.buffer_changedticks[anchors[1].path]
-  return table.concat(parts, "\n"), metadata
+  local prompt = table.concat(parts, "\n")
+  if opts.transform then
+    local ok, transformed = pcall(opts.transform, prompt, task, metadata)
+    if not ok then return nil, "prompt.transform failed: " .. tostring(transformed) end
+    if type(transformed) ~= "string" or transformed:match("^%s*$") then
+      return nil, "prompt.transform must return a non-empty string"
+    end
+    prompt = transformed
+  end
+  return prompt, metadata
 end
 
 return M
