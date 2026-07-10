@@ -222,6 +222,78 @@ test("prompt construction uses unsaved buffer contents", function()
   cleanup_buffer(bufnr, path)
 end)
 
+local function queue_task(id, dependencies)
+  return require("acp_nvim.tasks.model").new({
+    id = id, project_root = "/tmp/project", instruction = id, provider = "fake", dependencies = dependencies or {},
+  })
+end
+
+test("queue executes tasks sequentially", function()
+  local Queue = require("acp_nvim.tasks.queue")
+  local pending, started = {}, {}
+  local queue = Queue.new({ review_policy = "none", executor = function(task, done) started[#started + 1] = task.id; pending[task.id] = done end })
+  queue:add(queue_task("one")); queue:add(queue_task("two"))
+  queue:start()
+  equal(started, { "one" }); equal(queue.active_task_id, "one")
+  pending.one(nil, { ok = true })
+  equal(started, { "one", "two" }); equal(queue:get("one").status, "completed")
+  pending.two(nil, { ok = true })
+  equal(queue.state, "idle"); equal(queue:get("two").status, "completed")
+end)
+
+test("queue pause prevents dispatch and resume continues", function()
+  local Queue = require("acp_nvim.tasks.queue")
+  local done, started = {}, {}
+  local queue = Queue.new({ review_policy = "none", executor = function(task, callback) started[#started + 1] = task.id; done[task.id] = callback end })
+  queue:add(queue_task("one")); queue:add(queue_task("two")); queue:start()
+  queue:pause(); done.one()
+  equal(started, { "one" }); equal(queue:get("two").status, "queued")
+  queue:resume(); equal(started, { "one", "two" })
+  done.two()
+end)
+
+test("queue pauses after failure", function()
+  local Queue = require("acp_nvim.tasks.queue")
+  local started = {}
+  local queue = Queue.new({ review_policy = "none", executor = function(task, done) started[#started + 1] = task.id; done("boom") end })
+  queue:add(queue_task("one")); queue:add(queue_task("two")); queue:start()
+  equal(started, { "one" }); equal(queue.state, "paused")
+  equal(queue:get("one").status, "failed"); equal(queue:get("two").status, "queued")
+end)
+
+test("queue cancellation preserves remaining tasks", function()
+  local Queue = require("acp_nvim.tasks.queue")
+  local active_done, cancelled
+  local queue = Queue.new({
+    review_policy = "none",
+    executor = function(_, done) active_done = done end,
+    cancel_executor = function() cancelled = true; return true end,
+  })
+  queue:add(queue_task("one")); queue:add(queue_task("two")); queue:start()
+  truthy(queue:cancel()); truthy(cancelled); equal(queue:get("one").status, "cancelled")
+  active_done("cancelled")
+  equal(queue.active_task_id, "two"); equal(queue:get("two").status, "running")
+end)
+
+test("queue retries preserve attempt history", function()
+  local Queue = require("acp_nvim.tasks.queue")
+  local calls = 0
+  local queue = Queue.new({ review_policy = "none", executor = function(_, done) calls = calls + 1; if calls == 1 then done("fail") else done(nil, {}) end end })
+  local task = queue_task("one"); queue:add(task); queue:start()
+  equal(task.status, "failed"); equal(#task.attempts, 1)
+  queue:retry(task.id); queue:resume()
+  equal(task.status, "completed"); equal(#task.attempts, 2); equal(task.attempts[1].status, "failed")
+end)
+
+test("queue blocks incomplete dependencies", function()
+  local Queue = require("acp_nvim.tasks.queue")
+  local started = {}
+  local queue = Queue.new({ review_policy = "none", executor = function(task, done) started[#started + 1] = task.id; done() end })
+  local dependent = queue_task("dependent", { "missing" })
+  queue:add(dependent); equal(dependent.status, "blocked")
+  queue:start(); equal(queue.state, "paused"); equal(started, {})
+end)
+
 local function new_connection(on_event)
   local Connection = require("acp_nvim.transport.connection")
   return Connection.new({

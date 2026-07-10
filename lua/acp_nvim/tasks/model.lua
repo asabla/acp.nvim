@@ -7,7 +7,7 @@ M.statuses = {
 }
 
 M.transitions = {
-  draft = { queued = true, running = true, cancelled = true, stale = true },
+  draft = { queued = true, blocked = true, running = true, cancelled = true, stale = true },
   queued = { blocked = true, running = true, cancelled = true, stale = true },
   blocked = { queued = true, cancelled = true, stale = true },
   running = { waiting_permission = true, needs_review = true, completed = true, failed = true, cancelled = true, stale = true },
