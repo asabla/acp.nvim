@@ -15,6 +15,7 @@ function Controller.new(opts)
     notify = opts.notify,
     listeners = {},
     contexts = {},
+    review_history_limit = opts.review_history_limit or 20,
     loading = true,
   }, Controller)
   self.queue = Queue.new({
@@ -52,6 +53,7 @@ function Controller.new(opts)
     self.notify(("converted %d legacy queued task selection(s) into harness context; previous per-item instructions were not scheduled"):format(migrated), vim.log.levels.WARN)
   end
   self:restore_all()
+  self:prune_review_history(self.review_history_limit, true)
   self:_changed()
   return self
 end
@@ -170,6 +172,27 @@ end
 function Controller:clear_contexts()
   for _, entry in ipairs(self.contexts) do Anchor.detach(entry.anchor) end
   local count = #self.contexts; self.contexts = {}; self:_changed(); return count
+end
+
+function Controller:prune_review_history(limit, defer_change)
+  limit = limit == nil and self.review_history_limit or limit
+  local retained, removed = 0, 0
+  for index = #self.queue.order, 1, -1 do
+    local id = self.queue.order[index]
+    local task = self.queue.tasks[id]
+    local record = task and task.result and task.result.change_record
+    if record and task.status ~= "needs_review" and id ~= self.queue.active_task_id then
+      retained = retained + 1
+      if retained > limit then
+        for _, anchor in ipairs(task.anchors or {}) do Anchor.detach(anchor) end
+        self.queue.tasks[id] = nil
+        table.remove(self.queue.order, index)
+        removed = removed + 1
+      end
+    end
+  end
+  if not defer_change then self:_changed() end
+  return removed
 end
 
 function Controller:validate_contexts()

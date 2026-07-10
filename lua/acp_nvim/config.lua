@@ -17,6 +17,12 @@ local defaults = {
     extra_instructions = "",
     transform = false,
   },
+  persistence = {
+    project_state = false,
+  },
+  review = {
+    max_history = 20,
+  },
   queue = {
     review_policy = "after_each",
     session_policy = "new",
@@ -95,6 +101,13 @@ function M.resolve(opts)
   if type(config.prompt.extra_instructions) ~= "string" then return nil, "prompt.extra_instructions must be a string" end
   if config.prompt.transform ~= false and type(config.prompt.transform) ~= "function" then
     return nil, "prompt.transform must be false or a function"
+  end
+  if type(config.persistence) ~= "table" or type(config.persistence.project_state) ~= "boolean" then
+    return nil, "persistence.project_state must be boolean"
+  end
+  if type(config.review) ~= "table" or type(config.review.max_history) ~= "number"
+    or config.review.max_history < 0 or config.review.max_history % 1 ~= 0 then
+    return nil, "review.max_history must be a non-negative integer"
   end
   if config.session_picker ~= false and type(config.session_picker) ~= "function" then
     return nil, "session_picker must be false or a function"

@@ -36,7 +36,7 @@ function Manager:accept(id)
     local ok; ok, err = Model.transition(task, "completed"); if not ok then return nil, err end
   end
   task.review = { decision = "accepted", decided_at = now(), attempt = #(task.attempts or {}) }
-  self.controller:touch()
+  self.controller:prune_review_history()
   return true
 end
 
@@ -47,7 +47,7 @@ function Manager:needs_changes(id)
   if task.status == "needs_review" then ok, err = Model.transition(task, "completed") end
   if not ok then return nil, err end
   task.review = { decision = "needs_changes", decided_at = now(), attempt = #(task.attempts or {}) }
-  self.controller:touch()
+  self.controller:prune_review_history()
   return true
 end
 
@@ -58,7 +58,7 @@ function Manager:revert(id, callback)
     if not revert_error then
       task.review = { decision = "reverted", decided_at = now(), attempt = #(task.attempts or {}) }
       if task.status == "needs_review" or task.status == "completed" then Model.transition(task, "cancelled") end
-      self.controller:touch()
+      self.controller:prune_review_history()
     end
     callback(revert_error, conflicts)
   end)

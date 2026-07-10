@@ -14,7 +14,10 @@ end
 
 function M.new(opts)
   opts = opts or {}
-  return setmetatable({ base_dir = opts.base_dir or join(vim.fn.stdpath("state"), "acp-nvim") }, { __index = M })
+  return setmetatable({
+    base_dir = opts.base_dir or join(vim.fn.stdpath("state"), "acp-nvim"),
+    project_state_enabled = opts.project_state_enabled ~= false,
+  }, { __index = M })
 end
 
 function M:project_dir(root)
@@ -122,9 +125,21 @@ function M:load_transcript(provider, session_id)
   return decoded.events
 end
 
-function M:save_tasks(root, tasks) return self:save(root, "tasks", tasks) end
-function M:load_tasks(root) return self:load(root, "tasks", {}) end
-function M:save_queue(root, queue) return self:save(root, "queue", queue) end
-function M:load_queue(root) return self:load(root, "queue", { state = "idle", order = {} }) end
+function M:save_tasks(root, tasks)
+  if not self.project_state_enabled then return true end
+  return self:save(root, "tasks", tasks)
+end
+function M:load_tasks(root)
+  if not self.project_state_enabled then return {} end
+  return self:load(root, "tasks", {})
+end
+function M:save_queue(root, queue)
+  if not self.project_state_enabled then return true end
+  return self:save(root, "queue", queue)
+end
+function M:load_queue(root)
+  if not self.project_state_enabled then return { state = "idle", order = {} } end
+  return self:load(root, "queue", { state = "idle", order = {} })
+end
 
 return M

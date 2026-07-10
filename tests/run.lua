@@ -93,10 +93,14 @@ test("configuration rejects malformed and unknown agent commands", function()
   equal(resolved.reload_changed_buffers, false)
   equal(resolved.mappings.review, false)
   equal(resolved.prompt.scope, "selection")
+  equal(resolved.persistence.project_state, false)
+  equal(resolved.review.max_history, 20)
   resolved, err = config.resolve({ reload_changed_buffers = "yes" })
   equal(resolved, nil); truthy(err:match("reload_changed_buffers"))
   resolved, err = config.resolve({ prompt = { scope = "wide" } })
   equal(resolved, nil); truthy(err:match("prompt.scope"))
+  resolved, err = config.resolve({ review = { max_history = -1 } })
+  equal(resolved, nil); truthy(err:match("review.max_history"))
 end)
 
 test("ACP client capabilities encode as an empty JSON object", function()
@@ -258,6 +262,17 @@ test("persistence atomically restores anchors and handles corruption", function(
   equal(recovered, {}); truthy(err:match("corrupt"))
   truthy(#vim.fn.glob(store:project_dir(root) .. "/tasks.json.corrupt-*", false, true) == 1)
   vim.fn.delete(state_dir, "rf")
+end)
+
+test("disabled project persistence neither loads nor writes contexts or reviews", function()
+  local Persistence = require("acp_nvim.persistence")
+  local base_dir, root = vim.fn.tempname(), "/tmp/project"
+  local store = Persistence.new({ base_dir = base_dir, project_state_enabled = false })
+  truthy(store:save_tasks(root, { { id = "review" } }))
+  truthy(store:save_queue(root, { contexts = { { id = "context" } } }))
+  equal(store:load_tasks(root), {})
+  equal(store:load_queue(root), { state = "idle", order = {} })
+  equal(vim.uv.fs_stat(base_dir), nil)
 end)
 
 test("prompt construction uses unsaved buffer contents", function()
@@ -556,6 +571,28 @@ test("after-each review pauses the completed harness run", function()
   local queue = Queue.new({ executor = function(task, done) started[#started + 1] = task.id; done(nil, {}) end })
   queue:add(queue_task("one")); queue:start()
   equal(queue:get("one").status, "needs_review"); equal(queue.state, "paused"); equal(started, { "one" })
+end)
+
+test("review history pruning keeps pending reviews and newest settled records", function()
+  local Controller = require("acp_nvim.tasks.controller")
+  local Persistence = require("acp_nvim.persistence")
+  local state_dir = vim.fn.tempname()
+  local controller = Controller.new({
+    root = "/tmp/project", store = Persistence.new({ base_dir = state_dir }),
+    queue_config = { review_policy = "after_each" }, review_history_limit = 2, execute = function() end,
+  })
+  for index = 1, 4 do
+    local task = queue_task("history-" .. index)
+    task.status = index == 1 and "needs_review" or "completed"
+    task.result = { change_record = { kind = "filesystem", root = "/tmp", files = {} } }
+    controller.queue.tasks[task.id] = task
+    controller.queue.order[#controller.queue.order + 1] = task.id
+  end
+  equal(controller:prune_review_history(), 1)
+  truthy(controller.queue:get("history-1"))
+  equal(controller.queue:get("history-2"), nil)
+  truthy(controller.queue:get("history-3")); truthy(controller.queue:get("history-4"))
+  vim.fn.delete(state_dir, "rf")
 end)
 
 test("controller persists a context set without scheduling selections", function()
@@ -1193,7 +1230,10 @@ test("review decisions persist on the task model", function()
   local task = queue_task("review-decision"); task.status = "needs_review"
   task.result = { change_record = { kind = "filesystem", root = "/tmp", files = {}, post_hashes = {} } }
   local touched = 0
-  local controller = { queue = { list = function() return { task } end, get = function(_, id) return id == task.id and task or nil end }, touch = function() touched = touched + 1 end }
+  local controller = {
+    queue = { list = function() return { task } end, get = function(_, id) return id == task.id and task or nil end },
+    prune_review_history = function() touched = touched + 1 end,
+  }
   truthy(Review.new(controller):accept(task.id))
   equal(task.status, "completed"); equal(task.review.decision, "accepted"); equal(touched, 1)
 end)
@@ -1202,7 +1242,10 @@ test("needs-changes review decision does not create a queued run", function()
   local Review = require("acp_nvim.review.manager")
   local task = queue_task("review-needs-changes"); task.status = "needs_review"
   task.result = { change_record = { kind = "filesystem", root = "/tmp", files = {}, post_hashes = {} } }
-  local controller = { queue = { list = function() return { task } end, get = function(_, id) return id == task.id and task or nil end }, touch = function() end }
+  local controller = {
+    queue = { list = function() return { task } end, get = function(_, id) return id == task.id and task or nil end },
+    prune_review_history = function() end,
+  }
   truthy(Review.new(controller):needs_changes(task.id))
   equal(task.status, "completed"); equal(task.review.decision, "needs_changes")
 end)

@@ -174,12 +174,14 @@ function M.tasks(path)
   local controller
   controller = Controller.new({
     root = root,
-    store = Persistence.new(),
+    store = Persistence.new({ project_state_enabled = M.config.persistence.project_state }),
     queue_config = M.config.queue,
+    review_history_limit = M.config.review.max_history,
     notify = notify,
     execute = function(task, done)
       M.execute_task(task, function(err, result)
         done(err, result)
+        controller:prune_review_history()
         if task.status == "needs_review" then
           local mapping = M.config.mappings.review
           notify(mapping and ("task needs review; use %s or :AcpReview"):format(mapping) or "task needs review; use :AcpReview")
