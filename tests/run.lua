@@ -563,10 +563,11 @@ test("AcpAct retains its range as context and opens a range-specific instruction
   local acp = require("acp_nvim")
   local Input = require("acp_nvim.ui.input")
   local bufnr, path = fixture_buffer({ "first", "second", "third" })
-  local captured = {}
+  local captured, task_options = {}, nil
   local fake = {
     contexts = captured,
     add_context = function(_, anchor) captured[#captured + 1] = { anchor = anchor } end,
+    create = function(_, opts) task_options = opts; return { id = "immediate" } end,
   }
   local original_tasks = acp.tasks
   acp.tasks = function() return fake end
@@ -575,6 +576,10 @@ test("AcpAct retains its range as context and opens a range-specific instruction
   equal(#captured, 1)
   equal(captured[1].anchor.selected_text, "first\nsecond")
   truthy(Input.active.opts.title:find(vim.fn.fnamemodify(path, ":t") .. ":1%-2"))
+  Input.active.opts.on_submit("Change this range", "run", "fake")
+  equal(task_options.instruction, "Change this range")
+  equal(task_options.anchor.selected_text, captured[1].anchor.selected_text)
+  truthy(task_options.anchor ~= captured[1].anchor)
   vim.api.nvim_set_current_win(Input.active.win)
   vim.api.nvim_input("\027")
   vim.wait(100, function() return Input.active == nil end)
