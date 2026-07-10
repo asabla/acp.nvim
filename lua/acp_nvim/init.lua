@@ -190,31 +190,48 @@ end
 
 function M.capture_range(bufnr, line1, line2)
   local last = vim.api.nvim_buf_get_lines(bufnr, line2 - 1, line2, false)[1] or ""
-  return Anchor.capture(bufnr, line1 - 1, 0, line2 - 1, #last, { label = " ACP draft" })
+  return Anchor.capture(bufnr, line1 - 1, 0, line2 - 1, #last, { label = " ACP context" })
+end
+
+local function open_anchor_input(anchor)
+  local controller = M.tasks(anchor.path)
+  controller:add_context(anchor)
+  local names = agents.names(M.config)
+  local filename = vim.fn.fnamemodify(anchor.path, ":t")
+  input_ui.open({
+    title = ("ACP instruction for %s:%d-%d"):format(filename, anchor.start_line + 1, anchor.end_line + 1),
+    allow_queue = false,
+    agent = M.config.default_agent,
+    agents = names,
+    on_submit = function(instruction, _, provider)
+      local current = Anchor.current(anchor)
+      local task_anchor, capture_error = Anchor.capture(
+        current.bufnr,
+        current.start_line,
+        current.start_col,
+        current.end_line,
+        current.end_col,
+        { label = " ACP task" }
+      )
+      if not task_anchor then notify(capture_error, vim.log.levels.ERROR); return end
+      local task, create_error = controller:create({
+        anchor = task_anchor, instruction = instruction, provider = provider,
+        session_policy = M.config.immediate_session_policy, immediate = true,
+      })
+      if not task then notify(create_error, vim.log.levels.ERROR); Anchor.detach(task_anchor); return end
+      notify("task started")
+      queue_ui.render()
+    end,
+  })
+  notify(("context added (%d selected range%s)"):format(#controller.contexts, #controller.contexts == 1 and "" or "s"))
+  queue_ui.render()
+  return true
 end
 
 function M.open_task_input(range)
   local anchor, err = M.capture_range(range.bufnr, range.line1, range.line2)
   if not anchor then notify(err, vim.log.levels.ERROR); return nil, err end
-  local names = agents.names(M.config)
-  input_ui.open({
-    title = "ACP immediate instruction",
-    allow_queue = false,
-    agent = M.config.default_agent,
-    agents = names,
-    on_cancel = function() Anchor.detach(anchor) end,
-    on_submit = function(instruction, _, provider)
-      local controller = M.tasks(anchor.path)
-      local task, create_error = controller:create({
-        anchor = anchor, instruction = instruction, provider = provider,
-        session_policy = M.config.immediate_session_policy, immediate = true,
-      })
-      if not task then notify(create_error, vim.log.levels.ERROR); Anchor.detach(anchor); return end
-      notify("task started")
-      queue_ui.render()
-    end,
-  })
-  return true
+  return open_anchor_input(anchor)
 end
 
 function M.act_range(bufnr, line1, line2) return M.open_task_input({ bufnr = bufnr, line1 = line1, line2 = line2 }) end
@@ -244,12 +261,7 @@ function M.operator_callback(kind)
     notify(("context added (%d selected range%s)"):format(#controller.contexts, #controller.contexts == 1 and "" or "s"))
     queue_ui.render(); return
   end
-  local names = agents.names(M.config)
-  input_ui.open({ title = "ACP immediate instruction", allow_queue = false, agent = M.config.default_agent, agents = names, on_cancel = function() Anchor.detach(anchor) end,
-    on_submit = function(instruction, _, provider)
-      M.tasks(anchor.path):create({ anchor = anchor, instruction = instruction, provider = provider, session_policy = M.config.immediate_session_policy, immediate = true })
-    end,
-  })
+  open_anchor_input(anchor)
 end
 
 function M.queue_start() return Actions.start(M, notify) end

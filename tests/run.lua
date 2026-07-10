@@ -559,6 +559,29 @@ test("line range capture includes complete selected lines", function()
   cleanup_buffer(bufnr, path)
 end)
 
+test("AcpAct retains its range as context and opens a range-specific instruction", function()
+  local acp = require("acp_nvim")
+  local Input = require("acp_nvim.ui.input")
+  local bufnr, path = fixture_buffer({ "first", "second", "third" })
+  local captured = {}
+  local fake = {
+    contexts = captured,
+    add_context = function(_, anchor) captured[#captured + 1] = { anchor = anchor } end,
+  }
+  local original_tasks = acp.tasks
+  acp.tasks = function() return fake end
+  local ok, err = acp.act_range(bufnr, 1, 2)
+  truthy(ok, err)
+  equal(#captured, 1)
+  equal(captured[1].anchor.selected_text, "first\nsecond")
+  truthy(Input.active.opts.title:find(vim.fn.fnamemodify(path, ":t") .. ":1%-2"))
+  vim.api.nvim_set_current_win(Input.active.win)
+  vim.api.nvim_input("\027")
+  vim.wait(100, function() return Input.active == nil end)
+  acp.tasks = original_tasks
+  cleanup_buffer(bufnr, path)
+end)
+
 test("AcpQueue marks context without opening an instruction editor", function()
   local acp = require("acp_nvim")
   local Input = require("acp_nvim.ui.input")
