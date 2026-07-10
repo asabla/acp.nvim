@@ -14,12 +14,16 @@ for line in io.lines() do
   local ok, message = pcall(vim.json.decode, line)
   if ok and type(message) == "table" then
     if message.method == "initialize" then
-      response(message.id, {
-        protocolVersion = 1,
-        agentCapabilities = { loadSession = true, sessionCapabilities = { close = {}, list = {}, resume = {} } },
-        agentInfo = { name = "fake-acp", version = "1.0.0" },
-        authMethods = {},
-      })
+      if vim.islist(message.params.clientCapabilities) then
+        send({ jsonrpc = "2.0", id = message.id, error = { code = -32602, message = "Invalid params" } })
+      else
+        response(message.id, {
+          protocolVersion = 1,
+          agentCapabilities = { loadSession = true, sessionCapabilities = { close = {}, list = {}, resume = {} } },
+          agentInfo = { name = "fake-acp", version = "1.0.0" },
+          authMethods = {},
+        })
+      end
     elseif message.method == "session/new" then
       response(message.id, { sessionId = session_id })
     elseif message.method == "session/list" then

@@ -92,6 +92,11 @@ test("configuration rejects malformed and unknown agent commands", function()
   equal(resolved.agents.codex.command, { "pnpm", "dlx", "@agentclientprotocol/codex-acp" })
 end)
 
+test("ACP client capabilities encode as an empty JSON object", function()
+  local capabilities = require("acp_nvim.protocol.capabilities")
+  equal(vim.json.encode({ clientCapabilities = capabilities.client() }), '{"clientCapabilities":{}}')
+end)
+
 test(":wq submits an ACP instruction without closing the editor", function()
   local Input = require("acp_nvim.ui.input")
   local submitted

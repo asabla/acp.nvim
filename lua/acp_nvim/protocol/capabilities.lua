@@ -4,7 +4,8 @@ M.protocol_version = 1
 
 function M.client()
   -- Omitted capabilities are unsupported in ACP. Do not claim fs or terminal support.
-  return {}
+  -- Lua cannot otherwise distinguish an empty JSON object from an empty array.
+  return vim.empty_dict()
 end
 
 function M.supports(agent_capabilities, path)
