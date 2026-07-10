@@ -296,7 +296,7 @@ local function review_actions(manager)
     end,
     needs_changes = function(task)
       local ok, err = manager:needs_changes(task.id)
-      if not ok then notify(err, vim.log.levels.ERROR) else notify("task queued for another attempt"); review_ui.render() end
+      if not ok then notify(err, vim.log.levels.ERROR) else notify("task marked as needing changes; rerun it or create a follow-up"); review_ui.render() end
     end,
     revert = function(task)
       vim.ui.select({ "Safely revert task changes", "Keep changes" }, { prompt = "Revert only if no later changes would be lost?" }, function(choice)
@@ -312,14 +312,13 @@ local function review_actions(manager)
     followup = function(task)
       vim.ui.input({ prompt = "Follow-up instruction: " }, function(instruction)
         if not instruction or instruction:match("^%s*$") then return end
-        local current = Anchor.current(task.anchor)
-        if not current.bufnr then notify("cannot create follow-up: task anchor is not loaded", vim.log.levels.ERROR); return end
-        local anchor, err = Anchor.capture(current.bufnr, current.start_line, current.start_col, current.end_line, current.end_col, { label = " ACP queued" })
-        if not anchor then notify(err, vim.log.levels.ERROR); return end
-        local created; created, err = M.tasks(task.anchor.path):create({
-          anchor = anchor, instruction = instruction, provider = task.provider, session_policy = task.session_policy,
+        local anchors = vim.deepcopy(task.anchors or (task.anchor and { task.anchor }) or {})
+        if #anchors == 0 then notify("cannot create follow-up: task has no code context", vim.log.levels.ERROR); return end
+        local created, err = M.tasks(anchors[1].path):create({
+          anchor = anchors[1], anchors = anchors, instruction = instruction, provider = task.provider,
+          session_policy = task.session_policy, immediate = true,
         })
-        if not created then notify(err, vim.log.levels.ERROR) else notify("follow-up task queued") end
+        if not created then notify(err, vim.log.levels.ERROR) else notify("follow-up harness started") end
       end)
     end,
   }

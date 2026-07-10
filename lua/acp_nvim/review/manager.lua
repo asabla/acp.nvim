@@ -43,7 +43,9 @@ end
 function Manager:needs_changes(id)
   local task, err = self:get(id); if not task then return nil, err end
   if task.status ~= "needs_review" and task.status ~= "completed" then return nil, "task cannot request changes from status " .. task.status end
-  local ok; ok, err = Model.transition(task, "queued"); if not ok then return nil, err end
+  local ok = true
+  if task.status == "needs_review" then ok, err = Model.transition(task, "completed") end
+  if not ok then return nil, err end
   task.review = { decision = "needs_changes", decided_at = now(), attempt = #(task.attempts or {}) }
   self.controller:touch()
   return true

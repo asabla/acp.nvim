@@ -780,6 +780,8 @@ test("configuration accepts all review policies", function()
     local value, err = Config.resolve({ queue = { review_policy = policy } })
     truthy(value, err); equal(value.queue.review_policy, policy)
   end
+  local legacy = assert(Config.resolve({ queue = { session_policy = "new_per_task" } }))
+  equal(legacy.queue.session_policy, "new")
 end)
 
 test("after-queue compatibility policy does not pause the single run", function()
@@ -921,6 +923,15 @@ test("review decisions persist on the task model", function()
   local controller = { queue = { list = function() return { task } end, get = function(_, id) return id == task.id and task or nil end }, touch = function() touched = touched + 1 end }
   truthy(Review.new(controller):accept(task.id))
   equal(task.status, "completed"); equal(task.review.decision, "accepted"); equal(touched, 1)
+end)
+
+test("needs-changes review decision does not create a queued run", function()
+  local Review = require("acp_nvim.review.manager")
+  local task = queue_task("review-needs-changes"); task.status = "needs_review"
+  task.result = { change_record = { kind = "filesystem", root = "/tmp", files = {}, post_hashes = {} } }
+  local controller = { queue = { list = function() return { task } end, get = function(_, id) return id == task.id and task or nil end }, touch = function() end }
+  truthy(Review.new(controller):needs_changes(task.id))
+  equal(task.status, "completed"); equal(task.review.decision, "needs_changes")
 end)
 
 test("review UI renders authoritative and reported differences", function()
