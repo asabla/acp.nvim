@@ -219,9 +219,30 @@ test("prompt construction uses unsaved buffer contents", function()
   local prompt, metadata = Prompt.build(task)
   truthy(prompt:match("local value = 2", 1, true))
   truthy(not prompt:match("local value = 1", 1, true))
-  truthy(prompt:match("Focus changes on the selected code", 1, true))
+  truthy(prompt:match("Focus changes on these contexts", 1, true))
   equal(metadata.range.text, "local value = 2")
   cleanup_buffer(bufnr, path)
+end)
+
+test("prompt construction combines multiple file contexts into one instruction", function()
+  local Anchor = require("acp_nvim.tasks.anchor")
+  local Prompt = require("acp_nvim.tasks.prompt")
+  local Model = require("acp_nvim.tasks.model")
+  local first_buf, first_path = fixture_buffer({ "local first = true", "return first" })
+  local second_buf, second_path = fixture_buffer({ "local second = false", "return second" })
+  local first = assert(Anchor.capture(first_buf, 0, 0, 0, 18))
+  local second = assert(Anchor.capture(second_buf, 0, 0, 0, 20))
+  vim.api.nvim_buf_set_text(second_buf, 0, 15, 0, 20, { "true" })
+  local task = Model.new({
+    project_root = vim.fs.dirname(first_path), anchor = first, anchors = { first, second },
+    instruction = "Make these flags consistent", provider = "fake",
+  })
+  local prompt, metadata = Prompt.build(task)
+  truthy(prompt:match("## Context 1", 1, true)); truthy(prompt:match("## Context 2", 1, true))
+  truthy(prompt:match("local first = true", 1, true)); truthy(prompt:match("local second = true", 1, true))
+  truthy(prompt:match("Treat all selected contexts as parts of one task", 1, true))
+  equal(#metadata.contexts, 2)
+  cleanup_buffer(first_buf, first_path); cleanup_buffer(second_buf, second_path)
 end)
 
 test("session index falls back locally and deduplicates provider results", function()
@@ -387,40 +408,24 @@ local function queue_task(id, dependencies)
   })
 end
 
-test("queue executes tasks sequentially", function()
+test("execution registry refuses a second pending harness run", function()
   local Queue = require("acp_nvim.tasks.queue")
-  local pending, started = {}, {}
-  local queue = Queue.new({ review_policy = "none", executor = function(task, done) started[#started + 1] = task.id; pending[task.id] = done end })
-  queue:add(queue_task("one")); queue:add(queue_task("two"))
-  queue:start()
-  equal(started, { "one" }); equal(queue.active_task_id, "one")
-  pending.one(nil, { ok = true })
-  equal(started, { "one", "two" }); equal(queue:get("one").status, "completed")
-  pending.two(nil, { ok = true })
-  equal(queue.state, "idle"); equal(queue:get("two").status, "completed")
+  local queue = Queue.new({ review_policy = "never", executor = function() end })
+  truthy(queue:add(queue_task("one")))
+  local added, err = queue:add(queue_task("two"))
+  equal(added, nil); truthy(err:match("combined into one run"))
 end)
 
-test("queue pause prevents dispatch and resume continues", function()
-  local Queue = require("acp_nvim.tasks.queue")
-  local done, started = {}, {}
-  local queue = Queue.new({ review_policy = "none", executor = function(task, callback) started[#started + 1] = task.id; done[task.id] = callback end })
-  queue:add(queue_task("one")); queue:add(queue_task("two")); queue:start()
-  queue:pause(); done.one()
-  equal(started, { "one" }); equal(queue:get("two").status, "queued")
-  queue:resume(); equal(started, { "one", "two" })
-  done.two()
-end)
-
-test("queue pauses after failure", function()
+test("a harness run pauses after failure", function()
   local Queue = require("acp_nvim.tasks.queue")
   local started = {}
   local queue = Queue.new({ review_policy = "none", executor = function(task, done) started[#started + 1] = task.id; done("boom") end })
-  queue:add(queue_task("one")); queue:add(queue_task("two")); queue:start()
+  queue:add(queue_task("one")); queue:start()
   equal(started, { "one" }); equal(queue.state, "paused")
-  equal(queue:get("one").status, "failed"); equal(queue:get("two").status, "queued")
+  equal(queue:get("one").status, "failed")
 end)
 
-test("queue cancellation preserves remaining tasks", function()
+test("harness cancellation ends the single active run", function()
   local Queue = require("acp_nvim.tasks.queue")
   local active_done, cancelled
   local queue = Queue.new({
@@ -428,10 +433,10 @@ test("queue cancellation preserves remaining tasks", function()
     executor = function(_, done) active_done = done end,
     cancel_executor = function() cancelled = true; return true end,
   })
-  queue:add(queue_task("one")); queue:add(queue_task("two")); queue:start()
+  queue:add(queue_task("one")); queue:start()
   truthy(queue:cancel()); truthy(cancelled); equal(queue:get("one").status, "cancelled")
   active_done("cancelled")
-  equal(queue.active_task_id, "two"); equal(queue:get("two").status, "running")
+  equal(queue.active_task_id, nil); equal(queue.state, "idle")
 end)
 
 test("queue retries preserve attempt history", function()
@@ -444,16 +449,7 @@ test("queue retries preserve attempt history", function()
   equal(task.status, "completed"); equal(#task.attempts, 2); equal(task.attempts[1].status, "failed")
 end)
 
-test("queue blocks incomplete dependencies", function()
-  local Queue = require("acp_nvim.tasks.queue")
-  local started = {}
-  local queue = Queue.new({ review_policy = "none", executor = function(task, done) started[#started + 1] = task.id; done() end })
-  local dependent = queue_task("dependent", { "missing" })
-  queue:add(dependent); equal(dependent.status, "blocked")
-  queue:start(); equal(queue.state, "paused"); equal(started, {})
-end)
-
-test("queue pauses instead of executing a stale anchor", function()
+test("harness refuses stale context before execution", function()
   local Queue = require("acp_nvim.tasks.queue")
   local executed = false
   local queue = Queue.new({
@@ -465,17 +461,15 @@ test("queue pauses instead of executing a stale anchor", function()
   equal(task.status, "stale"); equal(queue.state, "paused"); equal(executed, false)
 end)
 
-test("after-each review pauses before dispatching the next task", function()
+test("after-each review pauses the completed harness run", function()
   local Queue = require("acp_nvim.tasks.queue")
   local started = {}
   local queue = Queue.new({ executor = function(task, done) started[#started + 1] = task.id; done(nil, {}) end })
-  queue:add(queue_task("one")); queue:add(queue_task("two")); queue:start()
+  queue:add(queue_task("one")); queue:start()
   equal(queue:get("one").status, "needs_review"); equal(queue.state, "paused"); equal(started, { "one" })
-  queue:approve("one"); queue:resume()
-  equal(started, { "one", "two" })
 end)
 
-test("task controller restores a persisted queue and anchor", function()
+test("controller persists a context set without scheduling selections", function()
   local Anchor = require("acp_nvim.tasks.anchor")
   local Controller = require("acp_nvim.tasks.controller")
   local Persistence = require("acp_nvim.persistence")
@@ -486,14 +480,74 @@ test("task controller restores a persisted queue and anchor", function()
   local controller = Controller.new({
     root = root, store = store, queue_config = { failure_policy = "pause", review_policy = "none" }, execute = function() end,
   })
-  local task = controller:create({ anchor = assert(Anchor.capture(bufnr, 1, 0, 1, 6)), instruction = "change target", provider = "fake" })
+  local context = controller:add_context(assert(Anchor.capture(bufnr, 1, 0, 1, 6)))
   local restored = Controller.new({
     root = root, store = store, queue_config = { failure_policy = "pause", review_policy = "none" }, execute = function() end,
   })
-  equal(restored.queue:get(task.id).instruction, "change target")
-  equal(restored.queue:get(task.id).status, "queued")
-  truthy(restored.queue:get(task.id).anchor.extmark_id)
+  equal(#restored.contexts, 1); equal(restored.contexts[1].id, context.id)
+  equal(restored.contexts[1].anchor.selected_text, "target")
+  truthy(restored.contexts[1].anchor.extmark_id)
+  equal(restored.queue.active_task_id, nil); equal(#restored.queue:list(), 0)
   cleanup_buffer(bufnr, path); vim.fn.delete(state_dir, "rf")
+end)
+
+test("controller creates exactly one harness task from all contexts", function()
+  local Anchor = require("acp_nvim.tasks.anchor")
+  local Controller = require("acp_nvim.tasks.controller")
+  local Persistence = require("acp_nvim.persistence")
+  local state_dir, executions = vim.fn.tempname(), {}
+  local first_buf, first_path = fixture_buffer({ "one", "first target" })
+  local second_buf, second_path = fixture_buffer({ "two", "second target" })
+  local controller = Controller.new({
+    root = vim.fs.dirname(first_path), store = Persistence.new({ base_dir = state_dir }),
+    queue_config = { review_policy = "never", session_policy = "new" },
+    execute = function(task, done) executions[#executions + 1] = task; done(nil, {}) end,
+  })
+  controller:add_context(assert(Anchor.capture(first_buf, 1, 0, 1, 12)))
+  controller:add_context(assert(Anchor.capture(second_buf, 1, 0, 1, 13)))
+  local task = assert(controller:create_harness({ instruction = "Update both together", provider = "fake" }))
+  equal(#executions, 1); equal(executions[1].id, task.id); equal(#task.anchors, 2)
+  equal(task.instruction, "Update both together"); equal(task.status, "completed")
+  equal(#controller.contexts, 2)
+  cleanup_buffer(first_buf, first_path); cleanup_buffer(second_buf, second_path); vim.fn.delete(state_dir, "rf")
+end)
+
+test("legacy pending tasks migrate to context without sequential execution", function()
+  local Anchor = require("acp_nvim.tasks.anchor")
+  local Controller = require("acp_nvim.tasks.controller")
+  local Model = require("acp_nvim.tasks.model")
+  local Persistence = require("acp_nvim.persistence")
+  local state_dir, store, executions = vim.fn.tempname(), nil, 0
+  store = Persistence.new({ base_dir = state_dir })
+  local bufnr, path = fixture_buffer({ "legacy target" })
+  local anchor = assert(Anchor.capture(bufnr, 0, 0, 0, 13))
+  local task = Model.new({ id = "legacy", project_root = vim.fs.dirname(path), anchor = Anchor.serializable(anchor), instruction = "old separate instruction", provider = "fake", status = "queued" })
+  assert(store:save_tasks(vim.fs.dirname(path), { task }))
+  assert(store:save_queue(vim.fs.dirname(path), { state = "idle", order = { "legacy" } }))
+  local controller = Controller.new({
+    root = vim.fs.dirname(path), store = store, queue_config = { review_policy = "never" },
+    execute = function() executions = executions + 1 end,
+  })
+  equal(executions, 0); equal(#controller.queue:list(), 0); equal(#controller.contexts, 1)
+  equal(controller.contexts[1].legacy_instruction, "old separate instruction")
+  cleanup_buffer(bufnr, path); vim.fn.delete(state_dir, "rf")
+end)
+
+test("stale context blocks the combined harness run", function()
+  local Anchor = require("acp_nvim.tasks.anchor")
+  local Controller = require("acp_nvim.tasks.controller")
+  local Persistence = require("acp_nvim.persistence")
+  local state_dir, executed = vim.fn.tempname(), false
+  local bufnr, path = fixture_buffer({ "disappearing target" })
+  local controller = Controller.new({
+    root = vim.fs.dirname(path), store = Persistence.new({ base_dir = state_dir }), queue_config = { review_policy = "never" },
+    execute = function() executed = true end,
+  })
+  controller:add_context(assert(Anchor.capture(bufnr, 0, 0, 0, 19)))
+  vim.api.nvim_buf_delete(bufnr, { force = true }); vim.fn.delete(path)
+  local task, err = controller:create_harness({ instruction = "Change it", provider = "fake" })
+  equal(task, nil); truthy(err:match("stale")); equal(executed, false); equal(controller.contexts[1].status, "stale")
+  vim.fn.delete(state_dir, "rf")
 end)
 
 test("line range capture includes complete selected lines", function()
@@ -502,6 +556,22 @@ test("line range capture includes complete selected lines", function()
   local anchor = assert(acp.capture_range(bufnr, 1, 2))
   equal(anchor.selected_text, "first\nsecond")
   equal(anchor.start_line, 0); equal(anchor.end_line, 1); equal(anchor.end_col, 6)
+  cleanup_buffer(bufnr, path)
+end)
+
+test("AcpQueue marks context without opening an instruction editor", function()
+  local acp = require("acp_nvim")
+  local Input = require("acp_nvim.ui.input")
+  local bufnr, path = fixture_buffer({ "selected for context" })
+  local captured = {}
+  local fake = { contexts = captured, add_context = function(_, anchor) captured[#captured + 1] = { anchor = anchor } end }
+  local original_tasks = acp.tasks
+  acp.tasks = function() return fake end
+  Input.active = nil
+  local ok, err = acp.queue_range(bufnr, 1, 1)
+  acp.tasks = original_tasks
+  truthy(ok, err); equal(#captured, 1); equal(captured[1].anchor.selected_text, "selected for context")
+  equal(Input.active, nil)
   cleanup_buffer(bufnr, path)
 end)
 
@@ -514,7 +584,7 @@ test("queue load retains tasks when queue ordering state is missing", function()
   equal(queue.order, { "one", "two" })
 end)
 
-test("queue UI renders deterministic task details", function()
+test("context UI renders deterministic selected ranges", function()
   local Controller = require("acp_nvim.tasks.controller")
   local Persistence = require("acp_nvim.persistence")
   local QueueUi = require("acp_nvim.ui.queue")
@@ -523,15 +593,16 @@ test("queue UI renders deterministic task details", function()
     root = "/tmp/project", store = Persistence.new({ base_dir = state_dir }),
     queue_config = { failure_policy = "pause", review_policy = "none" }, execute = function() end,
   })
-  controller.queue:add(queue_task("rendered"))
+  local bufnr, path = fixture_buffer({ "before", "selected context", "after" })
+  controller:add_context(assert(require("acp_nvim.tasks.anchor").capture(bufnr, 1, 0, 1, 16)))
   local buf = QueueUi.open(controller, {})
   local rendered = table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "\n")
-  truthy(rendered:match("%[queued%] rendered"))
-  truthy(rendered:match("agent: fake")); truthy(rendered:match("attempts: 0"))
+  truthy(rendered:match("ACP Harness Context")); truthy(rendered:match("selected: 1"))
+  truthy(rendered:match("selected context", 1, true))
   for _, win in ipairs(vim.fn.win_findbuf(buf)) do vim.api.nvim_win_close(win, true) end
   if vim.api.nvim_buf_is_valid(buf) then vim.api.nvim_buf_delete(buf, { force = true }) end
   QueueUi.buffer, QueueUi.window = nil, nil
-  vim.fn.delete(state_dir, "rf")
+  cleanup_buffer(bufnr, path); vim.fn.delete(state_dir, "rf")
 end)
 
 test("task and queue commands are registered", function()
@@ -539,6 +610,7 @@ test("task and queue commands are registered", function()
   for _, name in ipairs({
     "AcpAct", "AcpQueue", "AcpQueueOpen", "AcpQueueStart", "AcpQueuePause",
     "AcpQueueResume", "AcpQueueClear", "AcpTaskCancel", "AcpTaskRetry", "AcpSessions",
+    "AcpContext", "AcpContextOpen", "AcpContextClear", "AcpRun",
     "AcpSessionNew", "AcpSessionLoad", "AcpSessionResume", "AcpSessionDeleteLocal",
   }) do equal(vim.fn.exists(":" .. name), 2, name .. " was not registered") end
 end)
@@ -612,6 +684,37 @@ test("anchored task executes through a fake ACP session", function()
   cleanup_buffer(bufnr, path)
 end)
 
+test("multiple selected contexts execute as one fake ACP prompt", function()
+  local acp = require("acp_nvim")
+  local Anchor = require("acp_nvim.tasks.anchor")
+  local Manager = require("acp_nvim.sessions.manager")
+  local Model = require("acp_nvim.tasks.model")
+  local connection = new_connection(function(kind, data)
+    if kind == "session_update" and acp.state.sessions then acp.state.sessions:handle_update(data) end
+  end)
+  local initialized = false
+  truthy(connection:start(function(err) equal(err, nil); initialized = true end)); wait_for(function() return initialized end)
+  acp.state.connection = connection; acp.state.sessions = Manager.new(connection, acp.state.transcript)
+  local first_buf, first_path = fixture_buffer({ "first harness context" })
+  local second_buf, second_path = fixture_buffer({ "second harness context" })
+  local first = assert(Anchor.capture(first_buf, 0, 0, 0, 21))
+  local second = assert(Anchor.capture(second_buf, 0, 0, 0, 22))
+  local task = Model.new({
+    project_root = vim.fs.dirname(first_path), anchor = first, anchors = { first, second },
+    instruction = "one combined harness instruction", provider = "fake",
+  })
+  local completed, execution_error = false
+  acp.execute_task(task, function(err) execution_error, completed = err, true end)
+  wait_for(function() return completed end); equal(execution_error, nil)
+  local combined = vim.iter(acp.state.transcript.entries):find(function(entry)
+    return entry.kind == "user" and entry.text and entry.text:find("one combined harness instruction", 1, true)
+  end)
+  truthy(combined); truthy(combined.text:find("first harness context", 1, true)); truthy(combined.text:find("second harness context", 1, true))
+  truthy(connection:stop(100)); wait_for(function() return connection.process_state == "stopped" end)
+  acp.state.connection, acp.state.sessions = nil, nil
+  cleanup_buffer(first_buf, first_path); cleanup_buffer(second_buf, second_path)
+end)
+
 test("process exit cleans up connection state and pending requests", function()
   local exited = false
   local connection = new_connection(function(kind) if kind == "exit" then exited = true end end)
@@ -679,13 +782,13 @@ test("configuration accepts all review policies", function()
   end
 end)
 
-test("after-queue review runs sequential tasks before review", function()
+test("after-queue compatibility policy does not pause the single run", function()
   local Queue = require("acp_nvim.tasks.queue")
   local started = {}
   local queue = Queue.new({ review_policy = "after_queue", executor = function(task, done) started[#started + 1] = task.id; done(nil, {}) end })
-  queue:add(queue_task("review-one")); queue:add(queue_task("review-two")); queue:start()
-  equal(started, { "review-one", "review-two" }); equal(queue.state, "idle")
-  equal(queue:get("review-one").status, "needs_review"); equal(queue:get("review-two").status, "needs_review")
+  queue:add(queue_task("review-one")); queue:start()
+  equal(started, { "review-one" }); equal(queue.state, "idle")
+  equal(queue:get("review-one").status, "needs_review")
 end)
 
 test("never review policy completes without pausing", function()

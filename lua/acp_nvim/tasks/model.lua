@@ -4,6 +4,7 @@ local M = {}
 ---@field id string
 ---@field project_root string
 ---@field anchor AcpAnchor|nil
+---@field anchors AcpAnchor[]
 ---@field instruction string
 ---@field provider string
 ---@field status "draft"|"queued"|"blocked"|"running"|"waiting_permission"|"needs_review"|"completed"|"failed"|"cancelled"|"stale"
@@ -52,6 +53,7 @@ function M.new(opts)
     id = opts.id or id("task"),
     project_root = assert(opts.project_root),
     anchor = opts.anchor,
+    anchors = opts.anchors or (opts.anchor and { opts.anchor } or {}),
     instruction = assert(opts.instruction),
     provider = assert(opts.provider),
     status = opts.status or "draft",

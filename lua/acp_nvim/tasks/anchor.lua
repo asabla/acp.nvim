@@ -187,6 +187,13 @@ end
 
 function M.serializable(anchor)
   local copy = vim.deepcopy(anchor)
+  local current = M.current(anchor)
+  if current.bufnr and anchor.extmark_id then
+    copy.start_line, copy.start_col = current.start_line, current.start_col
+    copy.end_line, copy.end_col = current.end_line, current.end_col
+    copy.selected_text = current.text
+    copy.selected_hash = vim.fn.sha256(current.text)
+  end
   copy.extmark_id = nil
   copy.buffer_changedtick = nil
   return copy

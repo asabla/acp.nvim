@@ -2,7 +2,6 @@ local Anchor = require("acp_nvim.tasks.anchor")
 local agents = require("acp_nvim.agents")
 local input_ui = require("acp_nvim.ui.input")
 local queue_ui = require("acp_nvim.ui.queue")
-local ReviewManager = require("acp_nvim.review.manager")
 
 local M = {}
 
@@ -20,19 +19,26 @@ local function find_task(controller, id, statuses)
 end
 
 function M.start(app, notify)
-  local queue = app.tasks().queue
-  local ok, err = queue.state == "paused" and queue:resume() or queue:start()
-  return result(notify, ok, err, queue.state == "running" and "queue started" or nil)
+  local controller = app.tasks()
+  if #controller.contexts == 0 then return result(notify, nil, "no context selections; use :AcpQueue on relevant code first") end
+  input_ui.open({
+    title = ("ACP harness instruction · %d context%s"):format(#controller.contexts, #controller.contexts == 1 and "" or "s"),
+    allow_queue = false, agent = app.config.default_agent, agents = agents.names(app.config),
+    on_submit = function(instruction, _, provider)
+      local policy = app.config.queue.session_policy
+      local task, err = controller:create_harness({ instruction = instruction, provider = provider, session_policy = policy })
+      result(notify, task, err, task and ("harness started with %d context selections"):format(#task.anchors) or nil)
+    end,
+  })
+  return true
 end
 
 function M.pause(app, notify)
-  local ok, err = app.tasks().queue:pause()
-  return result(notify, ok, err, "queue paused")
+  return result(notify, nil, "a harness run is one ACP prompt and cannot be paused; use :AcpTaskCancel to stop it")
 end
 
 function M.resume(app, notify)
-  local ok, err = app.tasks().queue:resume()
-  return result(notify, ok, err, "queue resumed")
+  return result(notify, nil, "there is no sequential queue to resume; use :AcpQueueStart to run the current context set")
 end
 
 function M.cancel(app, notify, id)
@@ -48,17 +54,17 @@ function M.retry(app, notify, id)
   local task = find_task(controller, id, { failed = true, cancelled = true, completed = true, needs_review = true })
   if not task then return result(notify, nil, "no retryable task") end
   local ok, err = controller.queue:retry(task.id)
-  return result(notify, ok, err, "task queued for retry")
+  if not ok then return result(notify, nil, err) end
+  if controller.queue.state == "paused" or controller.queue.state == "idle" then controller.queue:resume() end
+  return result(notify, true, nil, "harness retry started")
 end
 
 function M.clear(app, notify)
-  local controller, pending = app.tasks(), 0
-  for _, task in ipairs(controller.queue:list()) do
-    if task.status == "draft" or task.status == "queued" or task.status == "blocked" or task.status == "stale" then pending = pending + 1 end
-  end
-  if pending == 0 then notify("queue has no pending tasks"); return true end
-  vim.ui.select({ "Clear pending tasks", "Keep tasks" }, { prompt = ("Clear %d pending ACP task(s)?"):format(pending) }, function(choice)
-    if choice == "Clear pending tasks" then notify(("cleared %d task(s)"):format(controller:clear_pending())) end
+  local controller = app.tasks()
+  local pending = #controller.contexts
+  if pending == 0 then notify("context set is already empty"); return true end
+  vim.ui.select({ "Clear context set", "Keep contexts" }, { prompt = ("Clear %d ACP context selection(s)?"):format(pending) }, function(choice)
+    if choice == "Clear context set" then notify(("cleared %d context selection(s)"):format(controller:clear_contexts())) end
   end)
   return true
 end
@@ -75,48 +81,35 @@ function M.open(app, notify)
   local controller = app.tasks()
   return queue_ui.open(controller, {
     start = function() M.start(app, notify) end,
-    pause = function() M.pause(app, notify) end,
     cancel = function() M.cancel(app, notify) end,
-    retry = function(id) if id then M.retry(app, notify, id) end end,
     delete = function(id)
       if not id then return end
-      vim.ui.select({ "Delete task", "Keep task" }, { prompt = "Delete selected ACP task?" }, function(choice)
-        if choice == "Delete task" then local ok, err = controller:delete(id); result(notify, ok, err, "task deleted") end
+      vim.ui.select({ "Remove context", "Keep context" }, { prompt = "Remove selected context?" }, function(choice)
+        if choice == "Remove context" then local ok, err = controller:remove_context(id); result(notify, ok, err, "context removed") end
       end)
     end,
-    move = function(id, delta) if id then local ok, err = controller.queue:move(id, delta); result(notify, ok, err) end end,
-    jump = function(id) jump(id and controller.queue:get(id), notify) end,
-    edit = function(id)
-      local task = id and controller.queue:get(id); if not task then return end
-      input_ui.open({ initial = task.instruction, agent = task.provider, agents = agents.names(app.config),
-        on_submit = function(instruction) local ok, err = controller:update(id, { instruction = instruction }); result(notify, ok, err, "task updated") end,
-      })
-    end,
-    agent = function(id)
-      local task = id and controller.queue:get(id); if not task then return end
-      vim.ui.select(agents.names(app.config), { prompt = "ACP agent", default = task.provider }, function(choice)
-        if choice then local ok, err = controller:update(id, { provider = choice }); result(notify, ok, err, "task agent updated") end
-      end)
+    move = function(id, delta) if id then local ok, err = controller:move_context(id, delta); result(notify, ok, err) end end,
+    jump = function(id)
+      local selected; for _, entry in ipairs(controller.contexts) do if entry.id == id then selected = entry; break end end
+      jump(selected and { anchor = selected.anchor, status = selected.status }, notify)
     end,
     reanchor = function(id)
-      local task = id and controller.queue:get(id); if not task then return end
-      vim.cmd.edit(vim.fn.fnameescape(task.anchor.path))
-      vim.ui.input({ prompt = "New line range (start,end): ", default = ("%d,%d"):format(task.anchor.start_line + 1, task.anchor.end_line + 1) }, function(value)
+      local selected; for _, entry in ipairs(controller.contexts) do if entry.id == id then selected = entry; break end end
+      if not selected then return end
+      vim.cmd.edit(vim.fn.fnameescape(selected.anchor.path))
+      vim.ui.input({ prompt = "New line range (start,end): ", default = ("%d,%d"):format(selected.anchor.start_line + 1, selected.anchor.end_line + 1) }, function(value)
         if not value then return end
         local first, last = value:match("^(%d+)%s*,%s*(%d+)$")
         first, last = tonumber(first), tonumber(last)
         if not first or not last or first < 1 or last < first or last > vim.api.nvim_buf_line_count(0) then notify("invalid line range", vim.log.levels.ERROR); return end
         local last_text = vim.api.nvim_buf_get_lines(0, last - 1, last, false)[1] or ""
-        local ok, err = controller:reanchor(id, 0, { start_line = first - 1, start_col = 0, end_line = last - 1, end_col = #last_text })
-        result(notify, ok, err, "task re-anchored")
+        Anchor.detach(selected.anchor)
+        local anchor, err = Anchor.capture(0, first - 1, 0, last - 1, #last_text, { label = " ACP context" })
+        if not anchor then result(notify, nil, err); return end
+        selected.anchor, selected.status, selected.error = anchor, "ready", nil; controller:touch(); notify("context re-anchored")
       end)
     end,
-    approve = function(id)
-      if id then
-        local ok, err = ReviewManager.new(controller):accept(id)
-        if result(notify, ok, err, "task changes accepted") and controller.queue.state == "paused" and controller.queue.pause_reason == "task needs review" then M.resume(app, notify) end
-      end
-    end,
+    clear = function() M.clear(app, notify) end,
     transcript = function() app.transcript() end,
   })
 end

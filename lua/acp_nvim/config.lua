@@ -12,15 +12,16 @@ local defaults = {
   transcript_cache = true,
   session_picker = false,
   queue = {
-    concurrency = 1,
-    failure_policy = "pause",
     review_policy = "after_each",
-    session_policy = "new_per_task",
+    session_policy = "new",
   },
   mappings = {
     act = false,
+    context = false,
     queue = false,
+    open_context = false,
     open_queue = false,
+    run = false,
     start_queue = false,
     cancel_task = false,
   },
@@ -64,16 +65,16 @@ function M.resolve(opts)
   if type(config.request_timeout) ~= "number" or config.request_timeout <= 0 then
     return nil, "request_timeout must be a positive number"
   end
-  if type(config.queue) ~= "table" or config.queue.concurrency ~= 1 then
-    return nil, "queue.concurrency must be 1"
-  end
-  if config.queue.failure_policy ~= "pause" then return nil, "queue.failure_policy must be 'pause'" end
+  if type(config.queue) ~= "table" then return nil, "queue must be a table" end
+  if config.queue.concurrency ~= nil and config.queue.concurrency ~= 1 then return nil, "queue.concurrency, when set for compatibility, must be 1" end
+  if config.queue.failure_policy ~= nil and config.queue.failure_policy ~= "pause" then return nil, "queue.failure_policy, when set for compatibility, must be 'pause'" end
   if config.queue.review_policy == "none" then config.queue.review_policy = "never" end
   if config.queue.review_policy ~= "after_each" and config.queue.review_policy ~= "after_queue" and config.queue.review_policy ~= "never" then
     return nil, "queue.review_policy must be 'after_each', 'after_queue', or 'never'"
   end
-  if config.queue.session_policy ~= "new_per_task" and config.queue.session_policy ~= "current" then
-    return nil, "queue.session_policy must be 'new_per_task' or 'current'"
+  if config.queue.session_policy == "new_per_task" then config.queue.session_policy = "new" end
+  if config.queue.session_policy ~= "new" and config.queue.session_policy ~= "current" then
+    return nil, "queue.session_policy must be 'new' or 'current'"
   end
   if config.immediate_session_policy ~= "new" and config.immediate_session_policy ~= "current" then
     return nil, "immediate_session_policy must be 'new' or 'current'"

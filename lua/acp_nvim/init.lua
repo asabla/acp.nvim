@@ -193,34 +193,41 @@ function M.capture_range(bufnr, line1, line2)
   return Anchor.capture(bufnr, line1 - 1, 0, line2 - 1, #last, { label = " ACP draft" })
 end
 
-function M.open_task_input(range, default_action)
+function M.open_task_input(range)
   local anchor, err = M.capture_range(range.bufnr, range.line1, range.line2)
   if not anchor then notify(err, vim.log.levels.ERROR); return nil, err end
   local names = agents.names(M.config)
   input_ui.open({
+    title = "ACP immediate instruction",
+    allow_queue = false,
     agent = M.config.default_agent,
     agents = names,
     on_cancel = function() Anchor.detach(anchor) end,
-    on_submit = function(instruction, action, provider)
-      action = action or default_action
+    on_submit = function(instruction, _, provider)
       local controller = M.tasks(anchor.path)
-      local immediate = action == "run"
-      local policy = immediate and M.config.immediate_session_policy
-        or (M.config.queue.session_policy == "new_per_task" and "new" or "current")
       local task, create_error = controller:create({
         anchor = anchor, instruction = instruction, provider = provider,
-        session_policy = policy, immediate = immediate,
+        session_policy = M.config.immediate_session_policy, immediate = true,
       })
       if not task then notify(create_error, vim.log.levels.ERROR); Anchor.detach(anchor); return end
-      notify(immediate and "task started" or "task queued")
+      notify("task started")
       queue_ui.render()
     end,
   })
   return true
 end
 
-function M.act_range(bufnr, line1, line2) return M.open_task_input({ bufnr = bufnr, line1 = line1, line2 = line2 }, "run") end
-function M.queue_range(bufnr, line1, line2) return M.open_task_input({ bufnr = bufnr, line1 = line1, line2 = line2 }, "queue") end
+function M.act_range(bufnr, line1, line2) return M.open_task_input({ bufnr = bufnr, line1 = line1, line2 = line2 }) end
+function M.queue_range(bufnr, line1, line2)
+  local last = vim.api.nvim_buf_get_lines(bufnr, line2 - 1, line2, false)[1] or ""
+  local anchor, err = Anchor.capture(bufnr, line1 - 1, 0, line2 - 1, #last, { label = " ACP context" })
+  if not anchor then notify(err, vim.log.levels.ERROR); return nil, err end
+  local controller = M.tasks(anchor.path)
+  controller:add_context(anchor)
+  notify(("context added (%d selected range%s)"):format(#controller.contexts, #controller.contexts == 1 and "" or "s"))
+  queue_ui.render()
+  return true
+end
 
 local pending_operator
 function M.operator_act() pending_operator = "run"; vim.go.operatorfunc = "v:lua.require'acp_nvim'.operator_callback"; return "g@" end
@@ -229,15 +236,18 @@ function M.operator_callback(kind)
   local start_mark, end_mark = vim.api.nvim_buf_get_mark(0, "["), vim.api.nvim_buf_get_mark(0, "]")
   local start_line, start_col, end_line, end_col = start_mark[1] - 1, start_mark[2], end_mark[1] - 1, end_mark[2] + 1
   if kind == "line" then start_col = 0; end_col = #(vim.api.nvim_buf_get_lines(0, end_line, end_line + 1, false)[1] or "") end
-  local anchor, err = Anchor.capture(0, start_line, start_col, end_line, end_col, { label = " ACP draft" })
+  local anchor, err = Anchor.capture(0, start_line, start_col, end_line, end_col, { label = pending_operator == "queue" and " ACP context" or " ACP draft" })
   if not anchor then notify(err, vim.log.levels.ERROR); return end
   local action = pending_operator; pending_operator = nil
+  if action == "queue" then
+    local controller = M.tasks(anchor.path); controller:add_context(anchor)
+    notify(("context added (%d selected range%s)"):format(#controller.contexts, #controller.contexts == 1 and "" or "s"))
+    queue_ui.render(); return
+  end
   local names = agents.names(M.config)
-  input_ui.open({ agent = M.config.default_agent, agents = names, on_cancel = function() Anchor.detach(anchor) end,
-    on_submit = function(instruction, chosen_action, provider)
-      local immediate = (chosen_action or action) == "run"
-      local policy = immediate and M.config.immediate_session_policy or (M.config.queue.session_policy == "new_per_task" and "new" or "current")
-      M.tasks(anchor.path):create({ anchor = anchor, instruction = instruction, provider = provider, session_policy = policy, immediate = immediate })
+  input_ui.open({ title = "ACP immediate instruction", allow_queue = false, agent = M.config.default_agent, agents = names, on_cancel = function() Anchor.detach(anchor) end,
+    on_submit = function(instruction, _, provider)
+      M.tasks(anchor.path):create({ anchor = anchor, instruction = instruction, provider = provider, session_policy = M.config.immediate_session_policy, immediate = true })
     end,
   })
 end
@@ -249,6 +259,10 @@ function M.queue_clear() return Actions.clear(M, notify) end
 function M.task_cancel(id) return Actions.cancel(M, notify, id) end
 function M.task_retry(id) return Actions.retry(M, notify, id) end
 function M.queue_open() return Actions.open(M, notify) end
+M.context_range = M.queue_range
+M.context_open = M.queue_open
+M.run_context = M.queue_start
+M.operator_context = M.operator_queue
 function M.sessions_open() return SessionActions.open(M) end
 function M.session_new(provider)
   provider = provider or M.config.default_agent
@@ -330,9 +344,12 @@ end
 function M.apply_mappings()
   local mappings = M.config.mappings
   if mappings.act then vim.keymap.set("x", mappings.act, ":<C-U>'<,'>AcpAct<CR>", { desc = "Act on selected code" }) end
-  if mappings.queue then vim.keymap.set("x", mappings.queue, ":<C-U>'<,'>AcpQueue<CR>", { desc = "Queue selected code" }) end
-  if mappings.open_queue then vim.keymap.set("n", mappings.open_queue, "<Cmd>AcpQueueOpen<CR>", { desc = "Open ACP queue" }) end
-  if mappings.start_queue then vim.keymap.set("n", mappings.start_queue, "<Cmd>AcpQueueStart<CR>", { desc = "Start ACP queue" }) end
+  if mappings.context then vim.keymap.set("x", mappings.context, ":<C-U>'<,'>AcpContext<CR>", { desc = "Add selected ACP context" }) end
+  if mappings.queue then vim.keymap.set("x", mappings.queue, ":<C-U>'<,'>AcpQueue<CR>", { desc = "Add selected ACP context" }) end
+  if mappings.open_context then vim.keymap.set("n", mappings.open_context, "<Cmd>AcpContextOpen<CR>", { desc = "Open ACP context" }) end
+  if mappings.open_queue then vim.keymap.set("n", mappings.open_queue, "<Cmd>AcpQueueOpen<CR>", { desc = "Open ACP context" }) end
+  if mappings.run then vim.keymap.set("n", mappings.run, "<Cmd>AcpRun<CR>", { desc = "Run ACP harness" }) end
+  if mappings.start_queue then vim.keymap.set("n", mappings.start_queue, "<Cmd>AcpQueueStart<CR>", { desc = "Run ACP harness" }) end
   if mappings.cancel_task then vim.keymap.set("n", mappings.cancel_task, "<Cmd>AcpTaskCancel<CR>", { desc = "Cancel ACP task" }) end
 end
 

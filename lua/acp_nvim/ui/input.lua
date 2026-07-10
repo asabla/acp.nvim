@@ -11,7 +11,8 @@ end
 
 local function title(active)
   if active.win and vim.api.nvim_win_is_valid(active.win) then
-    vim.api.nvim_win_set_config(active.win, { title = (" ACP instruction · agent: %s "):format(active.agent), title_pos = "center" })
+    local heading = active.opts.title or "ACP instruction"
+    vim.api.nvim_win_set_config(active.win, { title = (" %s · agent: %s "):format(heading, active.agent), title_pos = "center" })
   end
 end
 
@@ -43,8 +44,10 @@ function M.open(opts)
   title(M.active)
   vim.keymap.set("n", "<C-s>", function() submit("run") end, { buffer = buf, desc = "Submit and run ACP task" })
   vim.keymap.set("i", "<C-s>", function() submit("run") end, { buffer = buf, desc = "Submit and run ACP task" })
-  vim.keymap.set("n", "<C-q>", function() submit("queue") end, { buffer = buf, desc = "Submit and queue ACP task" })
-  vim.keymap.set("i", "<C-q>", function() submit("queue") end, { buffer = buf, desc = "Submit and queue ACP task" })
+  if opts.allow_queue ~= false then
+    vim.keymap.set("n", "<C-q>", function() submit("queue") end, { buffer = buf, desc = "Submit and queue ACP task" })
+    vim.keymap.set("i", "<C-q>", function() submit("queue") end, { buffer = buf, desc = "Submit and queue ACP task" })
+  end
   vim.keymap.set("n", "<C-a>", function()
     vim.ui.select(opts.agents, { prompt = "ACP agent", default = M.active.agent }, function(choice)
       if choice and M.active then M.active.agent = choice; title(M.active) end

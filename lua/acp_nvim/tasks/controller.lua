@@ -1,6 +1,7 @@
 local Anchor = require("acp_nvim.tasks.anchor")
 local Model = require("acp_nvim.tasks.model")
 local Queue = require("acp_nvim.tasks.queue")
+local Context = require("acp_nvim.tasks.context")
 
 local Controller = {}
 Controller.__index = Controller
@@ -13,6 +14,7 @@ function Controller.new(opts)
     store = assert(opts.store),
     notify = opts.notify,
     listeners = {},
+    contexts = {},
     loading = true,
   }, Controller)
   self.queue = Queue.new({
@@ -26,9 +28,29 @@ function Controller.new(opts)
   local tasks, task_error = self.store:load_tasks(self.root)
   local snapshot, queue_error = self.store:load_queue(self.root)
   self.queue:load(tasks, snapshot)
+  for _, entry in ipairs((snapshot and snapshot.contexts) or {}) do
+    if entry.anchor then self.contexts[#self.contexts + 1] = Context.new(entry.anchor, entry) end
+  end
+  local migrated = 0
+  for index = #self.queue.order, 1, -1 do
+    local id = self.queue.order[index]
+    local task = self.queue.tasks[id]
+    if task and (task.status == "draft" or task.status == "queued" or task.status == "blocked" or task.status == "stale") then
+      local anchors = task.anchors or (task.anchor and { task.anchor }) or {}
+      for _, anchor in ipairs(anchors) do
+        self.contexts[#self.contexts + 1] = Context.new(anchor, { legacy_instruction = task.instruction })
+        migrated = migrated + 1
+      end
+      self.queue.tasks[id] = nil
+      table.remove(self.queue.order, index)
+    end
+  end
   self.loading = false
   if task_error and self.notify then self.notify(task_error, vim.log.levels.WARN) end
   if queue_error and self.notify then self.notify(queue_error, vim.log.levels.WARN) end
+  if migrated > 0 and self.notify then
+    self.notify(("converted %d legacy queued task selection(s) into harness context; previous per-item instructions were not scheduled"):format(migrated), vim.log.levels.WARN)
+  end
   self:restore_all()
   self:_changed()
   return self
@@ -42,6 +64,8 @@ function Controller:_serializable_tasks()
   for _, task in ipairs(self.queue:list()) do
     local copy = vim.deepcopy(task)
     if copy.anchor then copy.anchor = Anchor.serializable(copy.anchor) end
+    copy.anchors = {}
+    for _, anchor in ipairs(task.anchors or {}) do copy.anchors[#copy.anchors + 1] = Anchor.serializable(anchor) end
     tasks[#tasks + 1] = copy
   end
   return tasks
@@ -51,24 +75,50 @@ function Controller:_changed()
   if not self.loading then
     local ok, err = self.store:save_tasks(self.root, self:_serializable_tasks())
     if not ok and self.notify then self.notify(err, vim.log.levels.ERROR) end
-    ok, err = self.store:save_queue(self.root, self.queue:snapshot())
+    local snapshot = self.queue:snapshot()
+    snapshot.contexts = {}
+    for _, entry in ipairs(self.contexts) do
+      local copy = vim.deepcopy(entry); copy.anchor = Anchor.serializable(entry.anchor)
+      snapshot.contexts[#snapshot.contexts + 1] = copy
+    end
+    ok, err = self.store:save_queue(self.root, snapshot)
     if not ok and self.notify then self.notify(err, vim.log.levels.ERROR) end
   end
   for _, listener in ipairs(self.listeners) do listener(self) end
 end
 
 function Controller:validate(task)
-  if not task.anchor then return nil, "task has no anchor" end
-  local current = Anchor.current(task.anchor)
-  if current.bufnr and task.anchor.extmark_id then return true end
-  return Anchor.restore(task.anchor, { label = " ACP " .. task.status })
+  local anchors = task.anchors or (task.anchor and { task.anchor }) or {}
+  if #anchors == 0 then return nil, "task has no context anchors" end
+  for index, anchor in ipairs(anchors) do
+    local current = Anchor.current(anchor)
+    if current.bufnr and anchor.extmark_id and (not current.text or current.text == "") then
+      return nil, ("context %d is empty after buffer edits"):format(index)
+    end
+    if not (current.bufnr and anchor.extmark_id) then
+      local ok, err = Anchor.restore(anchor, { label = " ACP run context" })
+      if not ok then return nil, ("context %d is stale: %s"):format(index, err) end
+    end
+  end
+  return true
 end
 
 function Controller:restore_all(bufnr)
+  for _, entry in ipairs(self.contexts) do
+    if not bufnr or vim.fs.normalize(vim.api.nvim_buf_get_name(bufnr)) == entry.anchor.path then
+      local ok, err = Anchor.restore(entry.anchor, { bufnr = bufnr, label = " ACP context" })
+      entry.status, entry.error = ok and "ready" or "stale", ok and nil or err
+    end
+  end
   for _, task in ipairs(self.queue:list()) do
-    if task.anchor and (not bufnr or vim.fs.normalize(vim.api.nvim_buf_get_name(bufnr)) == task.anchor.path) then
-      local ok, err = Anchor.restore(task.anchor, { bufnr = bufnr, label = " ACP " .. task.status })
-      if not ok and pending_status[task.status] and task.status ~= "stale" then Model.transition(task, "stale", err) end
+    local anchors = task.anchors or (task.anchor and { task.anchor }) or {}
+    if pending_status[task.status] or task.status == "running" or task.status == "waiting_permission" or task.status == "needs_review" then
+      for _, anchor in ipairs(anchors) do
+        if not bufnr or vim.fs.normalize(vim.api.nvim_buf_get_name(bufnr)) == anchor.path then
+          local ok, err = Anchor.restore(anchor, { bufnr = bufnr, label = " ACP " .. task.status })
+          if not ok and pending_status[task.status] and task.status ~= "stale" then Model.transition(task, "stale", err) end
+        end
+      end
     end
   end
 end
@@ -77,6 +127,7 @@ function Controller:create(opts)
   local task = Model.new({
     project_root = self.root,
     anchor = assert(opts.anchor),
+    anchors = opts.anchors,
     instruction = assert(opts.instruction),
     provider = assert(opts.provider),
     session_policy = opts.session_policy or "new",
@@ -88,6 +139,68 @@ function Controller:create(opts)
     self.queue:move(task.id, -#self.queue.order)
     if self.queue.state == "paused" or self.queue.state == "idle" then self.queue:resume() end
   end
+  return task
+end
+
+function Controller:add_context(anchor)
+  local entry = Context.new(anchor)
+  self.contexts[#self.contexts + 1] = entry
+  self:_changed()
+  return entry
+end
+
+function Controller:remove_context(id)
+  for index, entry in ipairs(self.contexts) do
+    if entry.id == id then Anchor.detach(entry.anchor); table.remove(self.contexts, index); self:_changed(); return entry end
+  end
+  return nil, "unknown context selection " .. tostring(id)
+end
+
+function Controller:move_context(id, delta)
+  local index
+  for i, entry in ipairs(self.contexts) do if entry.id == id then index = i; break end end
+  if not index then return nil, "unknown context selection " .. tostring(id) end
+  local target = math.max(1, math.min(#self.contexts, index + delta))
+  if target ~= index then local entry = table.remove(self.contexts, index); table.insert(self.contexts, target, entry); self:_changed() end
+  return true
+end
+
+function Controller:clear_contexts()
+  for _, entry in ipairs(self.contexts) do Anchor.detach(entry.anchor) end
+  local count = #self.contexts; self.contexts = {}; self:_changed(); return count
+end
+
+function Controller:validate_contexts()
+  if #self.contexts == 0 then return nil, "no context selections; use :AcpQueue on relevant code first" end
+  for index, entry in ipairs(self.contexts) do
+    local current = Anchor.current(entry.anchor)
+    local ok, err
+    if current.bufnr and entry.anchor.extmark_id then
+      ok, err = current.text ~= "", current.text == "" and "selected range became empty" or nil
+    else ok, err = Anchor.restore(entry.anchor, { label = " ACP context" }) end
+    entry.status, entry.error = ok and "ready" or "stale", ok and nil or err
+    if not ok then self:_changed(); return nil, ("context %d is stale: %s; re-anchor or remove it before starting"):format(index, err) end
+  end
+  return true
+end
+
+function Controller:create_harness(opts)
+  if self.queue.active_task_id then return nil, "a harness run is already active; cancel it before starting another" end
+  if self.queue.state == "paused" and self.queue.pause_reason == "task needs review" then
+    return nil, "the previous run still needs review; accept it or choose a non-blocking review policy"
+  end
+  local ok, err = self:validate_contexts(); if not ok then return nil, err end
+  local anchors = {}
+  for _, entry in ipairs(self.contexts) do anchors[#anchors + 1] = vim.deepcopy(entry.anchor) end
+  local task = Model.new({
+    project_root = self.root, anchor = anchors[1], anchors = anchors,
+    instruction = assert(opts.instruction), provider = assert(opts.provider),
+    session_policy = opts.session_policy or "new",
+  })
+  local added; added, err = self.queue:add(task); if not added then return nil, err end
+  if self.queue.state == "paused" then
+    self.queue:resume()
+  elseif self.queue.state == "idle" then self.queue:start() end
   return task
 end
 

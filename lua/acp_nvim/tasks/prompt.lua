@@ -43,47 +43,46 @@ local function diagnostics(range)
 end
 
 function M.build(task)
-  if not task.anchor then return nil, "task has no code anchor" end
-  local range = Anchor.current(task.anchor)
-  if not range.text or range.text == "" then return nil, "anchored selection is empty" end
-  local before, after = context(task.anchor, range)
-  local diagnostic_lines = diagnostics(range)
+  local anchors = task.anchors or (task.anchor and { task.anchor }) or {}
+  if #anchors == 0 then return nil, "task has no code context" end
   local parts = {
-    "You are executing an anchored code task.",
+    "You are executing one code task with a curated set of relevant code contexts.",
     "",
     "## Instruction",
     task.instruction,
-    "",
-    "## Target",
-    "File: " .. display_path(task.anchor.path, task.project_root),
-    ("Lines: %d-%d (1-based for display)"):format(range.start_line + 1, range.end_line + 1),
-    "",
-    "## Selected code",
-    "```",
-    range.text,
-    "```",
   }
-  if #before > 0 then
-    vim.list_extend(parts, { "", "## Context before", "```", table.concat(before, "\n"), "```" })
+  local metadata = { contexts = {}, diagnostics = {}, buffer_changedticks = {} }
+  for index, anchor in ipairs(anchors) do
+    local range = Anchor.current(anchor)
+    if not range.text or range.text == "" then return nil, ("context %d is empty"):format(index) end
+    local before, after = context(anchor, range)
+    local diagnostic_lines = diagnostics(range)
+    vim.list_extend(parts, {
+      "", ("## Context %d"):format(index),
+      "File: " .. display_path(anchor.path, task.project_root),
+      ("Lines: %d-%d (1-based for display)"):format(range.start_line + 1, range.end_line + 1),
+      "", "### Selected code", "```", range.text, "```",
+    })
+    if #before > 0 then vim.list_extend(parts, { "", "### Nearby code before", "```", table.concat(before, "\n"), "```" }) end
+    if #after > 0 then vim.list_extend(parts, { "", "### Nearby code after", "```", table.concat(after, "\n"), "```" }) end
+    vim.list_extend(parts, { "", "### Intersecting diagnostics" })
+    if #diagnostic_lines > 0 then vim.list_extend(parts, diagnostic_lines) else parts[#parts + 1] = "None reported by Neovim." end
+    metadata.contexts[#metadata.contexts + 1] = { anchor = anchor, range = range, diagnostics = diagnostic_lines }
+    vim.list_extend(metadata.diagnostics, diagnostic_lines)
+    if range.bufnr then metadata.buffer_changedticks[anchor.path] = vim.api.nvim_buf_get_changedtick(range.bufnr) end
   end
-  if #after > 0 then
-    vim.list_extend(parts, { "", "## Context after", "```", table.concat(after, "\n"), "```" })
-  end
-  vim.list_extend(parts, { "", "## Diagnostics intersecting the selection" })
-  if #diagnostic_lines > 0 then vim.list_extend(parts, diagnostic_lines) else parts[#parts + 1] = "None reported by Neovim." end
   vim.list_extend(parts, {
     "",
     "## Constraints",
-    "- Focus changes on the selected code and directly related helpers only.",
+    "- Treat all selected contexts as parts of one task, not as separate instructions.",
+    "- Focus changes on these contexts and directly related helpers only.",
     "- Preserve unrelated user changes and do not overwrite unsaved editor buffers.",
     "- Run the relevant tests or checks for the change.",
     "- Finish by reporting changed files and tests run.",
   })
-  return table.concat(parts, "\n"), {
-    range = range,
-    diagnostics = diagnostic_lines,
-    buffer_changedtick = range.bufnr and vim.api.nvim_buf_get_changedtick(range.bufnr) or nil,
-  }
+  metadata.range = metadata.contexts[1].range
+  metadata.buffer_changedtick = metadata.buffer_changedticks[anchors[1].path]
+  return table.concat(parts, "\n"), metadata
 end
 
 return M

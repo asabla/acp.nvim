@@ -27,6 +27,11 @@ end
 
 function Queue:add(task)
   if self.tasks[task.id] then return nil, "task already exists: " .. task.id end
+  for _, existing in ipairs(self:list()) do
+    if existing.status == "queued" or existing.status == "blocked" or existing.status == "running" or existing.status == "waiting_permission" then
+      return nil, "a harness run is already pending or active; context selections are combined into one run"
+    end
+  end
   self.tasks[task.id] = task
   self.order[#self.order + 1] = task.id
   local ready = Model.dependencies_complete(task, self.tasks)
@@ -185,6 +190,12 @@ function Queue:retry(id)
   if not task then return nil, "unknown task " .. tostring(id) end
   if task.status ~= "failed" and task.status ~= "cancelled" and task.status ~= "completed" and task.status ~= "needs_review" then
     return nil, "task cannot be retried from status " .. task.status
+  end
+  if self.active_task_id and self.active_task_id ~= id then return nil, "another harness run is active" end
+  for _, existing in ipairs(self:list()) do
+    if existing.id ~= id and (existing.status == "queued" or existing.status == "blocked" or existing.status == "running" or existing.status == "waiting_permission") then
+      return nil, "another harness run is pending or active"
+    end
   end
   local ok, err = Model.transition(task, "queued")
   if not ok then return nil, err end
