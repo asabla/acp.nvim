@@ -24,7 +24,6 @@ return {
         default_agent = "opencode",
         mappings = {
           act = "<leader>xa",          -- Visual mode
-          context = "<leader>xc",      -- Visual mode
           open_context = "<leader>xo",
           run = "<leader>xr",
           cancel_task = "<leader>xx",
@@ -77,7 +76,6 @@ require("acp_nvim").setup({
   -- No mappings are installed unless configured.
   mappings = {
     act = "<leader>aa",       -- Visual mode
-    context = "<leader>aq",       -- Visual mode
     open_context = "<leader>ao",
     run = "<leader>as",
     cancel_task = "<leader>ac",
@@ -93,9 +91,14 @@ Supported agents are OpenCode (`opencode acp`) and Codex through a configurable 
 
 ## Anchored code actions
 
-`:'<,'>AcpAct` is the default single-range workflow. It retains the selected range in the reusable context set and immediately opens a multiline instruction editor labelled with that file and line range. The selected range is the primary target; previously collected ranges are included automatically as supporting context when present. `<C-s>`, `:w`, and `:wq` submit; `<C-a>` changes agent in Normal mode; `<Esc>` or `q` closes the editor while leaving the range available as context.
+`:'<,'>AcpAct` is the unified range workflow. It opens a multiline instruction editor in `run` mode by default. In Normal mode, press `m` to toggle between:
 
-`:'<,'>AcpContext` marks a range as relevant context without asking for an instruction or starting an agent. Repeat it while navigating any buffers in the project. `:'<,'>AcpQueue` is retained as a compatibility alias with the same context-selection behavior.
+- `run`: execute the instruction now, using the selected range as the primary target and previously collected ranges as supporting context.
+- `context`: retain the selected range for a later shared run without starting an agent. Instructions are not stored per context, so the editor may be empty in this mode; any entered text is discarded with an explicit notification.
+
+The current mode is displayed in the window title. `<C-s>`, `:w`, and `:wq` submit the selected mode; `<C-a>` changes agent in Normal mode; `<Esc>` or `q` cancels without running or retaining the selection.
+
+`:'<,'>AcpContext` and `:'<,'>AcpQueue` remain context-only compatibility commands, but new configurations normally need only an `act` mapping.
 
 Positions are zero-based and end-exclusive internally. Loaded buffers use moving extmarks with unobtrusive virtual text. Persisted anchors retain selected text, a hash, and nearby context. Restoration tries the original position, nearby exact matches, then the full file with context-based duplicate disambiguation. An unresolved anchor becomes `stale` and is never dispatched automatically.
 
@@ -105,17 +108,13 @@ Operator-pending functions are available without default mappings:
 vim.keymap.set("n", "<leader>aa", function()
   return require("acp_nvim").operator_act()
 end, { expr = true, desc = "Act on code motion" })
-
-vim.keymap.set("n", "<leader>aq", function()
-  return require("acp_nvim").operator_context()
-end, { expr = true, desc = "Add code motion to ACP context" })
 ```
 
 ## Harness context workflow
 
 Use the harness when one instruction needs multiple ranges. The context set is persistent and separate from execution history:
 
-1. Navigate relevant files and mark ranges with `:AcpContext` or an operator mapping.
+1. Navigate relevant files, select each range, invoke `:AcpAct`, toggle to `context` with `m`, and submit. The compatibility `:AcpContext` command remains available.
 2. Inspect the complete set with `:AcpContextOpen`.
 3. Run `:AcpRun` and enter one shared instruction plus the agent.
 4. The plugin builds one prompt containing every current range and sends one ACP prompt in one session.

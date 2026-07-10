@@ -23,7 +23,7 @@ function M.start(app, notify)
   if #controller.contexts == 0 then return result(notify, nil, "no context selections; use :AcpQueue on relevant code first") end
   input_ui.open({
     title = ("ACP harness instruction · %d context%s"):format(#controller.contexts, #controller.contexts == 1 and "" or "s"),
-    allow_queue = false, agent = app.config.default_agent, agents = agents.names(app.config),
+    agent = app.config.default_agent, agents = agents.names(app.config),
     on_submit = function(instruction, _, provider)
       local policy = app.config.queue.session_policy
       local task, err = controller:create_harness({ instruction = instruction, provider = provider, session_policy = policy })

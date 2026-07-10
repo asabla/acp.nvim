@@ -124,6 +124,22 @@ test(":wq submits an ACP instruction without closing the editor", function()
   equal(vim.bo[original_buf].modified, false)
 end)
 
+test("instruction mode toggles to context and accepts an empty write", function()
+  local Input = require("acp_nvim.ui.input")
+  local submitted
+  local buf = Input.open({
+    title = "Test modes", agent = "fake", agents = { "fake" }, actions = { "run", "context" },
+    on_submit = function(instruction, action) submitted = { instruction = instruction, action = action } end,
+  })
+  vim.cmd("stopinsert")
+  vim.api.nvim_feedkeys("m", "x", false)
+  truthy(vim.wait(100, function() return Input.active and Input.active.action == "context" end), "mode did not toggle")
+  vim.cmd("wq")
+  wait_for(function() return submitted ~= nil end, "context mode did not submit")
+  equal(submitted, { instruction = "", action = "context" })
+  equal(vim.api.nvim_buf_is_valid(buf), false)
+end)
+
 local function fixture_buffer(lines)
   local path = vim.fn.tempname() .. ".lua"
   vim.fn.writefile(lines, path)
@@ -609,7 +625,7 @@ test("line range capture includes complete selected lines", function()
   cleanup_buffer(bufnr, path)
 end)
 
-test("AcpAct retains its range as context and opens a range-specific instruction", function()
+test("AcpAct runs its primary range with previously collected supporting context", function()
   local acp = require("acp_nvim")
   local Input = require("acp_nvim.ui.input")
   local bufnr, path = fixture_buffer({ "first", "second", "third" })
@@ -628,13 +644,12 @@ test("AcpAct retains its range as context and opens a range-specific instruction
   acp.tasks = function() return fake end
   local ok, err = acp.act_range(bufnr, 1, 2)
   truthy(ok, err)
-  equal(#captured, 2)
-  equal(captured[2].anchor.selected_text, "first\nsecond")
+  equal(#captured, 1)
+  equal(Input.active.action, "run")
   truthy(Input.active.opts.title:find(vim.fn.fnamemodify(path, ":t") .. ":1%-2"))
   Input.active.opts.on_submit("Change this range", "run", "fake")
   equal(task_options.instruction, "Change this range")
-  equal(task_options.anchor.selected_text, captured[2].anchor.selected_text)
-  truthy(task_options.anchor ~= captured[2].anchor)
+  equal(task_options.anchor.selected_text, "first\nsecond")
   equal(#task_options.anchors, 2)
   equal(task_options.anchors[1].selected_text, "first\nsecond")
   equal(task_options.anchors[2].selected_text, "third")
@@ -643,6 +658,32 @@ test("AcpAct retains its range as context and opens a range-specific instruction
   vim.cmd("stopinsert")
   vim.api.nvim_feedkeys("q", "x", false)
   truthy(vim.wait(100, function() return Input.active == nil end), "instruction input did not close")
+  acp.tasks = original_tasks
+  cleanup_buffer(bufnr, path)
+end)
+
+test("AcpAct context mode stores its range without creating a task", function()
+  local acp = require("acp_nvim")
+  local Input = require("acp_nvim.ui.input")
+  local bufnr, path = fixture_buffer({ "context only" })
+  local captured, created = {}, false
+  local fake = {
+    contexts = captured,
+    add_context = function(_, anchor) captured[#captured + 1] = { anchor = anchor }; return captured[#captured] end,
+    create = function() created = true end,
+  }
+  local original_tasks = acp.tasks
+  acp.tasks = function() return fake end
+  truthy(acp.act_range(bufnr, 1, 1))
+  vim.cmd("stopinsert")
+  vim.api.nvim_feedkeys("m", "x", false)
+  truthy(vim.wait(100, function() return Input.active and Input.active.action == "context" end), "mode did not toggle")
+  vim.cmd("wq")
+  wait_for(function() return #captured == 1 end, "context was not stored")
+  equal(#captured, 1)
+  equal(captured[1].anchor.selected_text, "context only")
+  equal(created, false)
+  equal(Input.active, nil)
   acp.tasks = original_tasks
   cleanup_buffer(bufnr, path)
 end)

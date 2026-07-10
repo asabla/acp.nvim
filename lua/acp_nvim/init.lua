@@ -190,46 +190,47 @@ end
 
 function M.capture_range(bufnr, line1, line2)
   local last = vim.api.nvim_buf_get_lines(bufnr, line2 - 1, line2, false)[1] or ""
-  return Anchor.capture(bufnr, line1 - 1, 0, line2 - 1, #last, { label = " ACP context" })
+  return Anchor.capture(bufnr, line1 - 1, 0, line2 - 1, #last, { label = " ACP selection" })
 end
 
 local function open_anchor_input(anchor)
   local controller = M.tasks(anchor.path)
-  local primary_context = controller:add_context(anchor)
   local names = agents.names(M.config)
   local filename = vim.fn.fnamemodify(anchor.path, ":t")
   input_ui.open({
     title = ("ACP instruction for %s:%d-%d"):format(filename, anchor.start_line + 1, anchor.end_line + 1),
-    allow_queue = false,
+    actions = { "run", "context" },
     agent = M.config.default_agent,
     agents = names,
-    on_submit = function(instruction, _, provider)
-      local current = Anchor.current(anchor)
-      local task_anchor, capture_error = Anchor.capture(
-        current.bufnr,
-        current.start_line,
-        current.start_col,
-        current.end_line,
-        current.end_col,
-        { label = " ACP task" }
-      )
-      if not task_anchor then notify(capture_error, vim.log.levels.ERROR); return end
-      local task_anchors = { task_anchor }
+    on_cancel = function() Anchor.detach(anchor) end,
+    on_submit = function(instruction, action, provider)
+      if action == "context" then
+        local restored, restore_error = Anchor.restore(anchor, { label = " ACP context" })
+        if not restored then notify(restore_error, vim.log.levels.ERROR); Anchor.detach(anchor); return end
+        controller:add_context(anchor)
+        local suffix = instruction:match("^%s*$") and "" or "; instruction text was not saved"
+        notify(("context added (%d selected range%s)%s"):format(
+          #controller.contexts,
+          #controller.contexts == 1 and "" or "s",
+          suffix
+        ))
+        queue_ui.render()
+        return
+      end
+      local task_anchors = { anchor }
       for _, context in ipairs(controller.contexts) do
-        if context ~= primary_context then task_anchors[#task_anchors + 1] = Anchor.serializable(context.anchor) end
+        task_anchors[#task_anchors + 1] = Anchor.serializable(context.anchor)
       end
       local task, create_error = controller:create({
-        anchor = task_anchor, anchors = task_anchors, instruction = instruction, provider = provider,
+        anchor = anchor, anchors = task_anchors, instruction = instruction, provider = provider,
         session_policy = M.config.immediate_session_policy, immediate = true,
         metadata = { primary_context = true },
       })
-      if not task then notify(create_error, vim.log.levels.ERROR); Anchor.detach(task_anchor); return end
+      if not task then notify(create_error, vim.log.levels.ERROR); Anchor.detach(anchor); return end
       notify("task started")
       queue_ui.render()
     end,
   })
-  notify(("context added (%d selected range%s)"):format(#controller.contexts, #controller.contexts == 1 and "" or "s"))
-  queue_ui.render()
   return true
 end
 
