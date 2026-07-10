@@ -92,6 +92,30 @@ test("configuration rejects malformed and unknown agent commands", function()
   equal(resolved.agents.codex.command, { "pnpm", "dlx", "@agentclientprotocol/codex-acp" })
 end)
 
+test(":wq submits an ACP instruction without closing the editor", function()
+  local Input = require("acp_nvim.ui.input")
+  local submitted
+  local original_buf = vim.api.nvim_get_current_buf()
+  local windows = #vim.api.nvim_list_wins()
+  local buf = Input.open({
+    title = "Test instruction",
+    agent = "fake",
+    agents = { "fake" },
+    on_submit = function(instruction, action, agent)
+      submitted = { instruction = instruction, action = action, agent = agent }
+    end,
+  })
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "Apply this change" })
+  vim.cmd("stopinsert")
+  vim.cmd("wq")
+  wait_for(function() return submitted ~= nil end, ":wq did not submit the instruction")
+  equal(submitted, { instruction = "Apply this change", action = "run", agent = "fake" })
+  equal(#vim.api.nvim_list_wins(), windows)
+  equal(Input.active, nil)
+  equal(vim.api.nvim_buf_is_valid(buf), false)
+  equal(vim.bo[original_buf].modified, false)
+end)
+
 local function fixture_buffer(lines)
   local path = vim.fn.tempname() .. ".lua"
   vim.fn.writefile(lines, path)
@@ -581,8 +605,9 @@ test("AcpAct retains its range as context and opens a range-specific instruction
   equal(task_options.anchor.selected_text, captured[1].anchor.selected_text)
   truthy(task_options.anchor ~= captured[1].anchor)
   vim.api.nvim_set_current_win(Input.active.win)
-  vim.api.nvim_input("\027")
-  vim.wait(100, function() return Input.active == nil end)
+  vim.cmd("stopinsert")
+  vim.api.nvim_feedkeys("q", "x", false)
+  truthy(vim.wait(100, function() return Input.active == nil end), "instruction input did not close")
   acp.tasks = original_tasks
   cleanup_buffer(bufnr, path)
 end)

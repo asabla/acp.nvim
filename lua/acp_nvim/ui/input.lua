@@ -1,12 +1,15 @@
 local M = { active = nil }
 
-local function close(cancelled)
-  local active = M.active
+local function close_active(active, cancelled)
   if not active then return end
-  M.active = nil
+  if M.active == active then M.active = nil end
   if active.win and vim.api.nvim_win_is_valid(active.win) then vim.api.nvim_win_close(active.win, true) end
   if active.buf and vim.api.nvim_buf_is_valid(active.buf) then vim.api.nvim_buf_delete(active.buf, { force = true }) end
   if cancelled and active.opts.on_cancel then active.opts.on_cancel() end
+end
+
+local function close(cancelled)
+  close_active(M.active, cancelled)
 end
 
 local function title(active)
@@ -16,14 +19,27 @@ local function title(active)
   end
 end
 
-local function submit(action)
+local function submit(action, scheduled)
   local active = M.active
   if not active then return end
   local instruction = table.concat(vim.api.nvim_buf_get_lines(active.buf, 0, -1, false), "\n")
-  if instruction:match("^%s*$") then vim.notify("acp.nvim: instruction must not be empty", vim.log.levels.ERROR); return end
+  if instruction:match("^%s*$") then
+    vim.notify("acp.nvim: instruction must not be empty", vim.log.levels.ERROR)
+    return nil, "instruction must not be empty"
+  end
   local callback, agent = active.opts.on_submit, active.agent
-  close(false)
-  callback(instruction, action, agent)
+  if scheduled then
+    M.active = nil
+    vim.bo[active.buf].modified = false
+    vim.schedule(function()
+      close_active(active, false)
+      callback(instruction, action, agent)
+    end)
+  else
+    close_active(active, false)
+    callback(instruction, action, agent)
+  end
+  return true
 end
 
 function M.open(opts)
@@ -31,7 +47,9 @@ function M.open(opts)
   local width = math.min(80, math.max(40, vim.o.columns - 12))
   local height = math.min(12, math.max(6, math.floor(vim.o.lines * 0.25)))
   local buf = vim.api.nvim_create_buf(false, true)
-  vim.bo[buf].buftype, vim.bo[buf].bufhidden, vim.bo[buf].filetype = "nofile", "wipe", "markdown"
+  vim.api.nvim_buf_set_name(buf, "acp://instruction")
+  vim.bo[buf].buftype, vim.bo[buf].bufhidden, vim.bo[buf].filetype = "acwrite", "wipe", "markdown"
+  vim.bo[buf].swapfile = false
   vim.api.nvim_buf_set_lines(buf, 0, -1, false, vim.split(opts.initial or "", "\n", { plain = true }))
   local win = vim.api.nvim_open_win(buf, true, {
     relative = "editor", style = "minimal", border = "rounded",
@@ -42,6 +60,14 @@ function M.open(opts)
   })
   M.active = { buf = buf, win = win, agent = opts.agent, opts = opts }
   title(M.active)
+  vim.api.nvim_create_autocmd("BufWriteCmd", {
+    buffer = buf,
+    callback = function()
+      local ok, err = submit("run", true)
+      if not ok then error("acp.nvim: " .. err) end
+    end,
+    desc = "Submit ACP instruction on :write",
+  })
   vim.keymap.set("n", "<C-s>", function() submit("run") end, { buffer = buf, desc = "Submit and run ACP task" })
   vim.keymap.set("i", "<C-s>", function() submit("run") end, { buffer = buf, desc = "Submit and run ACP task" })
   if opts.allow_queue ~= false then
