@@ -132,6 +132,7 @@ function Controller:create(opts)
     provider = assert(opts.provider),
     session_policy = opts.session_policy or "new",
     dependencies = opts.dependencies or {},
+    metadata = opts.metadata,
   })
   local added, err = self.queue:add(task)
   if not added then return nil, err end

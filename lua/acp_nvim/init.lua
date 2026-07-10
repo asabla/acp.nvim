@@ -195,7 +195,7 @@ end
 
 local function open_anchor_input(anchor)
   local controller = M.tasks(anchor.path)
-  controller:add_context(anchor)
+  local primary_context = controller:add_context(anchor)
   local names = agents.names(M.config)
   local filename = vim.fn.fnamemodify(anchor.path, ":t")
   input_ui.open({
@@ -214,9 +214,14 @@ local function open_anchor_input(anchor)
         { label = " ACP task" }
       )
       if not task_anchor then notify(capture_error, vim.log.levels.ERROR); return end
+      local task_anchors = { task_anchor }
+      for _, context in ipairs(controller.contexts) do
+        if context ~= primary_context then task_anchors[#task_anchors + 1] = Anchor.serializable(context.anchor) end
+      end
       local task, create_error = controller:create({
-        anchor = task_anchor, instruction = instruction, provider = provider,
+        anchor = task_anchor, anchors = task_anchors, instruction = instruction, provider = provider,
         session_policy = M.config.immediate_session_policy, immediate = true,
+        metadata = { primary_context = true },
       })
       if not task then notify(create_error, vim.log.levels.ERROR); Anchor.detach(task_anchor); return end
       notify("task started")

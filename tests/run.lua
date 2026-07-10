@@ -274,6 +274,24 @@ test("prompt construction combines multiple file contexts into one instruction",
   cleanup_buffer(first_buf, first_path); cleanup_buffer(second_buf, second_path)
 end)
 
+test("prompt construction distinguishes a primary target from supporting context", function()
+  local Anchor = require("acp_nvim.tasks.anchor")
+  local Model = require("acp_nvim.tasks.model")
+  local Prompt = require("acp_nvim.tasks.prompt")
+  local bufnr, path = fixture_buffer({ "local primary = true", "local supporting = primary", "return supporting" })
+  local primary = assert(Anchor.capture(bufnr, 0, 0, 0, 20))
+  local supporting = assert(Anchor.capture(bufnr, 1, 0, 1, 26))
+  local task = Model.new({
+    project_root = vim.fs.dirname(path), anchor = primary, anchors = { primary, supporting },
+    instruction = "Update the primary value", provider = "fake", metadata = { primary_context = true },
+  })
+  local prompt = assert(Prompt.build(task))
+  truthy(prompt:find("## Primary target", 1, true))
+  truthy(prompt:find("## Supporting context 1", 1, true))
+  truthy(prompt:find("Apply the instruction to the primary target", 1, true))
+  cleanup_buffer(bufnr, path)
+end)
+
 test("session index falls back locally and deduplicates provider results", function()
   local Index = require("acp_nvim.sessions.index")
   local Persistence = require("acp_nvim.persistence")
@@ -592,23 +610,32 @@ test("AcpAct retains its range as context and opens a range-specific instruction
   local acp = require("acp_nvim")
   local Input = require("acp_nvim.ui.input")
   local bufnr, path = fixture_buffer({ "first", "second", "third" })
-  local captured, task_options = {}, nil
+  local supporting = assert(require("acp_nvim.tasks.anchor").capture(bufnr, 2, 0, 2, 5))
+  local captured, task_options = { { anchor = supporting } }, nil
   local fake = {
     contexts = captured,
-    add_context = function(_, anchor) captured[#captured + 1] = { anchor = anchor } end,
+    add_context = function(_, anchor)
+      local context = { anchor = anchor }
+      captured[#captured + 1] = context
+      return context
+    end,
     create = function(_, opts) task_options = opts; return { id = "immediate" } end,
   }
   local original_tasks = acp.tasks
   acp.tasks = function() return fake end
   local ok, err = acp.act_range(bufnr, 1, 2)
   truthy(ok, err)
-  equal(#captured, 1)
-  equal(captured[1].anchor.selected_text, "first\nsecond")
+  equal(#captured, 2)
+  equal(captured[2].anchor.selected_text, "first\nsecond")
   truthy(Input.active.opts.title:find(vim.fn.fnamemodify(path, ":t") .. ":1%-2"))
   Input.active.opts.on_submit("Change this range", "run", "fake")
   equal(task_options.instruction, "Change this range")
-  equal(task_options.anchor.selected_text, captured[1].anchor.selected_text)
-  truthy(task_options.anchor ~= captured[1].anchor)
+  equal(task_options.anchor.selected_text, captured[2].anchor.selected_text)
+  truthy(task_options.anchor ~= captured[2].anchor)
+  equal(#task_options.anchors, 2)
+  equal(task_options.anchors[1].selected_text, "first\nsecond")
+  equal(task_options.anchors[2].selected_text, "third")
+  truthy(task_options.metadata.primary_context)
   vim.api.nvim_set_current_win(Input.active.win)
   vim.cmd("stopinsert")
   vim.api.nvim_feedkeys("q", "x", false)

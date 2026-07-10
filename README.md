@@ -92,7 +92,7 @@ Supported agents are OpenCode (`opencode acp`) and Codex through a configurable 
 
 ## Anchored code actions
 
-`:'<,'>AcpAct` is the default single-range workflow. It retains the selected range in the reusable context set and immediately opens a multiline instruction editor labelled with that file and line range. The submitted instruction runs against that range only; previously collected context is not included. `<C-s>`, `:w`, and `:wq` submit; `<C-a>` changes agent in Normal mode; `<Esc>` or `q` closes the editor while leaving the range available as context.
+`:'<,'>AcpAct` is the default single-range workflow. It retains the selected range in the reusable context set and immediately opens a multiline instruction editor labelled with that file and line range. The selected range is the primary target; previously collected ranges are included automatically as supporting context when present. `<C-s>`, `:w`, and `:wq` submit; `<C-a>` changes agent in Normal mode; `<Esc>` or `q` closes the editor while leaving the range available as context.
 
 `:'<,'>AcpContext` marks a range as relevant context without asking for an instruction or starting an agent. Repeat it while navigating any buffers in the project. `:'<,'>AcpQueue` is retained as a compatibility alias with the same context-selection behavior.
 

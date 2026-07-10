@@ -45,8 +45,10 @@ end
 function M.build(task)
   local anchors = task.anchors or (task.anchor and { task.anchor }) or {}
   if #anchors == 0 then return nil, "task has no code context" end
+  local has_primary = task.metadata and task.metadata.primary_context
   local parts = {
-    "You are executing one code task with a curated set of relevant code contexts.",
+    has_primary and "You are executing one code task with a primary target and supporting code contexts."
+      or "You are executing one code task with a curated set of relevant code contexts.",
     "",
     "## Instruction",
     task.instruction,
@@ -57,8 +59,10 @@ function M.build(task)
     if not range.text or range.text == "" then return nil, ("context %d is empty"):format(index) end
     local before, after = context(anchor, range)
     local diagnostic_lines = diagnostics(range)
+    local heading = has_primary and (index == 1 and "## Primary target" or ("## Supporting context %d"):format(index - 1))
+      or ("## Context %d"):format(index)
     vim.list_extend(parts, {
-      "", ("## Context %d"):format(index),
+      "", heading,
       "File: " .. display_path(anchor.path, task.project_root),
       ("Lines: %d-%d (1-based for display)"):format(range.start_line + 1, range.end_line + 1),
       "", "### Selected code", "```", range.text, "```",
@@ -71,10 +75,13 @@ function M.build(task)
     vim.list_extend(metadata.diagnostics, diagnostic_lines)
     if range.bufnr then metadata.buffer_changedticks[anchor.path] = vim.api.nvim_buf_get_changedtick(range.bufnr) end
   end
+  local context_constraint = has_primary
+      and "- Apply the instruction to the primary target; use supporting contexts only where relevant to complete it correctly."
+    or "- Treat all selected contexts as parts of one task, not as separate instructions."
   vim.list_extend(parts, {
     "",
     "## Constraints",
-    "- Treat all selected contexts as parts of one task, not as separate instructions.",
+    context_constraint,
     "- Focus changes on these contexts and directly related helpers only.",
     "- Preserve unrelated user changes and do not overwrite unsaved editor buffers.",
     "- Run the relevant tests or checks for the change.",
