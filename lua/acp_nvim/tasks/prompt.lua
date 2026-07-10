@@ -46,6 +46,7 @@ function M.build(task)
   local anchors = task.anchors or (task.anchor and { task.anchor }) or {}
   if #anchors == 0 then return nil, "task has no code context" end
   local has_primary = task.metadata and task.metadata.primary_context
+  local context_instructions = task.metadata and task.metadata.context_instructions or {}
   local parts = {
     has_primary and "You are executing one code task with a primary target and supporting code contexts."
       or "You are executing one code task with a curated set of relevant code contexts.",
@@ -67,6 +68,10 @@ function M.build(task)
       ("Lines: %d-%d (1-based for display)"):format(range.start_line + 1, range.end_line + 1),
       "", "### Selected code", "```", range.text, "```",
     })
+    local specific_instruction = context_instructions[index]
+    if type(specific_instruction) == "string" and not specific_instruction:match("^%s*$") then
+      vim.list_extend(parts, { "", "### Instruction for this context", specific_instruction })
+    end
     if #before > 0 then vim.list_extend(parts, { "", "### Nearby code before", "```", table.concat(before, "\n"), "```" }) end
     if #after > 0 then vim.list_extend(parts, { "", "### Nearby code after", "```", table.concat(after, "\n"), "```" }) end
     vim.list_extend(parts, { "", "### Intersecting diagnostics" })
@@ -82,6 +87,7 @@ function M.build(task)
     "",
     "## Constraints",
     context_constraint,
+    "- Honor each context-specific instruction where one is present.",
     "- Focus changes on these contexts and directly related helpers only.",
     "- Preserve unrelated user changes and do not overwrite unsaved editor buffers.",
     "- Run the relevant tests or checks for the change.",

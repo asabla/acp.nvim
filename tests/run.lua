@@ -91,6 +91,7 @@ test("configuration rejects malformed and unknown agent commands", function()
   resolved = assert(config.resolve())
   equal(resolved.agents.codex.command, { "pnpm", "dlx", "@agentclientprotocol/codex-acp" })
   equal(resolved.reload_changed_buffers, false)
+  equal(resolved.mappings.review, false)
   resolved, err = config.resolve({ reload_changed_buffers = "yes" })
   equal(resolved, nil); truthy(err:match("reload_changed_buffers"))
 end)
@@ -302,12 +303,14 @@ test("prompt construction distinguishes a primary target from supporting context
   local supporting = assert(Anchor.capture(bufnr, 1, 0, 1, 26))
   local task = Model.new({
     project_root = vim.fs.dirname(path), anchor = primary, anchors = { primary, supporting },
-    instruction = "Update the primary value", provider = "fake", metadata = { primary_context = true },
+    instruction = "Update the primary value", provider = "fake",
+    metadata = { primary_context = true, context_instructions = { "", "Keep the helper consistent" } },
   })
   local prompt = assert(Prompt.build(task))
   truthy(prompt:find("## Primary target", 1, true))
   truthy(prompt:find("## Supporting context 1", 1, true))
   truthy(prompt:find("Apply the instruction to the primary target", 1, true))
+  truthy(prompt:find("### Instruction for this context\nKeep the helper consistent", 1, true))
   cleanup_buffer(bufnr, path)
 end)
 
@@ -546,7 +549,7 @@ test("controller persists a context set without scheduling selections", function
   local controller = Controller.new({
     root = root, store = store, queue_config = { failure_policy = "pause", review_policy = "none" }, execute = function() end,
   })
-  local context = controller:add_context(assert(Anchor.capture(bufnr, 1, 0, 1, 6)))
+  local context = controller:add_context(assert(Anchor.capture(bufnr, 1, 0, 1, 6)), { instruction = "Update the target" })
   context.error = { start_line = 1, end_line = 1 }
   controller:touch()
   local restored = Controller.new({
@@ -554,6 +557,7 @@ test("controller persists a context set without scheduling selections", function
   })
   equal(#restored.contexts, 1); equal(restored.contexts[1].id, context.id)
   equal(restored.contexts[1].anchor.selected_text, "target")
+  equal(restored.contexts[1].instruction, "Update the target")
   truthy(restored.contexts[1].anchor.extmark_id)
   equal(restored.contexts[1].status, "ready"); equal(restored.contexts[1].error, nil)
   equal(restored.queue.active_task_id, nil); equal(#restored.queue:list(), 0)
@@ -572,12 +576,16 @@ test("controller creates exactly one harness task from all contexts", function()
     queue_config = { review_policy = "never", session_policy = "new" },
     execute = function(task, done) executions[#executions + 1] = task; done(nil, {}) end,
   })
-  controller:add_context(assert(Anchor.capture(first_buf, 1, 0, 1, 12)))
-  controller:add_context(assert(Anchor.capture(second_buf, 1, 0, 1, 13)))
+  controller:add_context(assert(Anchor.capture(first_buf, 1, 0, 1, 12)), { instruction = "Change the first" })
+  controller:add_context(assert(Anchor.capture(second_buf, 1, 0, 1, 13)), { instruction = "Change the second" })
   local task = assert(controller:create_harness({ instruction = "Update both together", provider = "fake" }))
   equal(#executions, 1); equal(executions[1].id, task.id); equal(#task.anchors, 2)
   equal(task.instruction, "Update both together"); equal(task.status, "completed")
   equal(#controller.contexts, 2)
+  equal(task.metadata.context_instructions, { "Change the first", "Change the second" })
+  local prompt = assert(require("acp_nvim.tasks.prompt").build(task))
+  truthy(prompt:find("### Instruction for this context\nChange the first", 1, true))
+  truthy(prompt:find("### Instruction for this context\nChange the second", 1, true))
   cleanup_buffer(first_buf, first_path); cleanup_buffer(second_buf, second_path); vim.fn.delete(state_dir, "rf")
 end)
 
@@ -672,12 +680,16 @@ test("AcpAct context mode stores its range without creating a task", function()
   local captured, created = {}, false
   local fake = {
     contexts = captured,
-    add_context = function(_, anchor) captured[#captured + 1] = { anchor = anchor }; return captured[#captured] end,
+    add_context = function(_, anchor, opts)
+      captured[#captured + 1] = { anchor = anchor, instruction = opts and opts.instruction }
+      return captured[#captured]
+    end,
     create = function() created = true end,
   }
   local original_tasks = acp.tasks
   acp.tasks = function() return fake end
   truthy(acp.act_range(bufnr, 1, 1))
+  vim.api.nvim_buf_set_lines(Input.active.buf, 0, -1, false, { "Add comments for this selection" })
   vim.cmd("stopinsert")
   vim.api.nvim_feedkeys("m", "x", false)
   truthy(vim.wait(100, function() return Input.active and Input.active.action == "context" end), "mode did not toggle")
@@ -685,6 +697,7 @@ test("AcpAct context mode stores its range without creating a task", function()
   wait_for(function() return #captured == 1 end, "context was not stored")
   equal(#captured, 1)
   equal(captured[1].anchor.selected_text, "context only")
+  equal(captured[1].instruction, "Add comments for this selection")
   equal(created, false)
   equal(Input.active, nil)
   acp.tasks = original_tasks
@@ -726,7 +739,10 @@ test("context UI renders line-preserving code boxes for selected ranges", functi
     queue_config = { failure_policy = "pause", review_policy = "none" }, execute = function() end,
   })
   local bufnr, path = fixture_buffer({ "before", "first selected", "second selected", "after" })
-  local context = controller:add_context(assert(require("acp_nvim.tasks.anchor").capture(bufnr, 1, 0, 2, 15)))
+  local context = controller:add_context(
+    assert(require("acp_nvim.tasks.anchor").capture(bufnr, 1, 0, 2, 15)),
+    { instruction = "Add comments\nKeep them concise" }
+  )
   context.error = { start_line = 1, end_line = 2 }
   local buf = QueueUi.open(controller, {})
   local rendered = table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "\n")
@@ -734,6 +750,7 @@ test("context UI renders line-preserving code boxes for selected ranges", functi
   truthy(rendered:match("┌─ selected code", 1, true))
   truthy(rendered:match("2 │ first selected", 1, true))
   truthy(rendered:match("3 │ second selected", 1, true))
+  truthy(rendered:match("instruction:\n      Add comments\n      Keep them concise", 1, true))
   truthy(rendered:match("error: {", 1, true))
   equal(rendered:match("first selected second selected", 1, true), nil)
   for _, win in ipairs(vim.fn.win_findbuf(buf)) do vim.api.nvim_win_close(win, true) end
@@ -765,6 +782,41 @@ test("context UI reuses its named buffer after a Lua module reload", function()
   vim.fn.delete(state_dir, "rf")
 end)
 
+test("context deletion is immediate and does not open a confirmation", function()
+  local Actions = require("acp_nvim.tasks.actions")
+  local Anchor = require("acp_nvim.tasks.anchor")
+  local Controller = require("acp_nvim.tasks.controller")
+  local Persistence = require("acp_nvim.persistence")
+  local QueueUi = require("acp_nvim.ui.queue")
+  local state_dir = vim.fn.tempname()
+  local bufnr, path = fixture_buffer({ "remove me" })
+  local controller = Controller.new({
+    root = vim.fs.dirname(path), store = Persistence.new({ base_dir = state_dir }),
+    queue_config = { review_policy = "never" }, execute = function() end,
+  })
+  local context = controller:add_context(assert(Anchor.capture(bufnr, 0, 0, 0, 9)))
+  local selected = false
+  local original_select = vim.ui.select
+  vim.ui.select = function() selected = true end
+  local view = Actions.open({ tasks = function() return controller end, transcript = function() end }, function() end)
+  local context_line
+  for index, line in ipairs(vim.api.nvim_buf_get_lines(view, 0, -1, false)) do
+    if line:match("^1%. %[") then context_line = index; break end
+  end
+  truthy(context_line, "context row was not rendered")
+  vim.api.nvim_set_current_win(vim.fn.win_findbuf(view)[1])
+  vim.api.nvim_win_set_cursor(0, { context_line, 0 })
+  vim.api.nvim_feedkeys("d", "x", false)
+  truthy(vim.wait(100, function() return #controller.contexts == 0 end), "context was not deleted")
+  vim.ui.select = original_select
+  equal(#controller.contexts, 0)
+  equal(selected, false)
+  for _, win in ipairs(vim.fn.win_findbuf(view)) do vim.api.nvim_win_close(win, true) end
+  if vim.api.nvim_buf_is_valid(view) then vim.api.nvim_buf_delete(view, { force = true }) end
+  QueueUi.buffer, QueueUi.window = nil, nil
+  cleanup_buffer(bufnr, path); vim.fn.delete(state_dir, "rf")
+end)
+
 test("task and queue commands are registered", function()
   require("acp_nvim.commands").setup()
   for _, name in ipairs({
@@ -773,6 +825,17 @@ test("task and queue commands are registered", function()
     "AcpContext", "AcpContextOpen", "AcpContextClear", "AcpRun",
     "AcpSessionNew", "AcpSessionLoad", "AcpSessionResume", "AcpSessionDeleteLocal",
   }) do equal(vim.fn.exists(":" .. name), 2, name .. " was not registered") end
+end)
+
+test("configured review mapping opens the latest review", function()
+  local acp = require("acp_nvim")
+  local original = acp.config
+  acp.config = { mappings = { review = "<leader>zv" } }
+  acp.apply_mappings()
+  local mapping = vim.fn.maparg("<leader>zv", "n", false, true)
+  equal(mapping.rhs, "<Cmd>AcpReview<CR>")
+  vim.keymap.del("n", "<leader>zv")
+  acp.config = original
 end)
 
 local function new_connection(on_event)

@@ -79,6 +79,12 @@ function M.render()
       end
     end
     lines[#lines + 1] = "    └─"
+    if type(entry.instruction) == "string" and not entry.instruction:match("^%s*$") then
+      lines[#lines + 1] = "    instruction:"
+      for _, instruction_line in ipairs(vim.split(entry.instruction, "\n", { plain = true })) do
+        lines[#lines + 1] = "      " .. instruction_line
+      end
+    end
     if entry.error then lines[#lines + 1] = "    error: " .. short(entry.error, 100) end
     if entry.legacy_instruction then lines[#lines + 1] = "    migrated from legacy task: " .. short(entry.legacy_instruction, 80) end
     lines[#lines + 1] = ""

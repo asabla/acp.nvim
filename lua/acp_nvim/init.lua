@@ -177,7 +177,15 @@ function M.tasks(path)
     store = Persistence.new(),
     queue_config = M.config.queue,
     notify = notify,
-    execute = function(task, done) M.execute_task(task, done) end,
+    execute = function(task, done)
+      M.execute_task(task, function(err, result)
+        done(err, result)
+        if task.status == "needs_review" then
+          local mapping = M.config.mappings.review
+          notify(mapping and ("task needs review; use %s or :AcpReview"):format(mapping) or "task needs review; use :AcpReview")
+        end
+      end)
+    end,
     cancel = function() return M.cancel() end,
   })
   M.state.task_controller = controller
@@ -207,24 +215,23 @@ local function open_anchor_input(anchor)
       if action == "context" then
         local restored, restore_error = Anchor.restore(anchor, { label = " ACP context" })
         if not restored then notify(restore_error, vim.log.levels.ERROR); Anchor.detach(anchor); return end
-        controller:add_context(anchor)
-        local suffix = instruction:match("^%s*$") and "" or "; instruction text was not saved"
-        notify(("context added (%d selected range%s)%s"):format(
+        controller:add_context(anchor, { instruction = instruction:match("^%s*$") and nil or instruction })
+        notify(("context added (%d selected range%s)"):format(
           #controller.contexts,
-          #controller.contexts == 1 and "" or "s",
-          suffix
+          #controller.contexts == 1 and "" or "s"
         ))
         queue_ui.render()
         return
       end
-      local task_anchors = { anchor }
+      local task_anchors, context_instructions = { anchor }, { "" }
       for _, context in ipairs(controller.contexts) do
         task_anchors[#task_anchors + 1] = Anchor.serializable(context.anchor)
+        context_instructions[#context_instructions + 1] = context.instruction or ""
       end
       local task, create_error = controller:create({
         anchor = anchor, anchors = task_anchors, instruction = instruction, provider = provider,
         session_policy = M.config.immediate_session_policy, immediate = true,
-        metadata = { primary_context = true },
+        metadata = { primary_context = true, context_instructions = context_instructions },
       })
       if not task then notify(create_error, vim.log.levels.ERROR); Anchor.detach(anchor); return end
       notify("task started")
@@ -368,6 +375,7 @@ function M.apply_mappings()
   if mappings.run then vim.keymap.set("n", mappings.run, "<Cmd>AcpRun<CR>", { desc = "Run ACP harness" }) end
   if mappings.start_queue then vim.keymap.set("n", mappings.start_queue, "<Cmd>AcpQueueStart<CR>", { desc = "Run ACP harness" }) end
   if mappings.cancel_task then vim.keymap.set("n", mappings.cancel_task, "<Cmd>AcpTaskCancel<CR>", { desc = "Cancel ACP task" }) end
+  if mappings.review then vim.keymap.set("n", mappings.review, "<Cmd>AcpReview<CR>", { desc = "Review latest ACP task" }) end
 end
 
 function M.prompt(text, callback)

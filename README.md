@@ -26,6 +26,7 @@ return {
           act = "<leader>xa",          -- Visual mode
           open_context = "<leader>xo",
           run = "<leader>xr",
+          review = "<leader>xv",
           cancel_task = "<leader>xx",
         },
       })
@@ -78,6 +79,7 @@ require("acp_nvim").setup({
     act = "<leader>aa",       -- Visual mode
     open_context = "<leader>ao",
     run = "<leader>as",
+    review = "<leader>av",
     cancel_task = "<leader>ac",
   },
 })
@@ -94,7 +96,7 @@ Supported agents are OpenCode (`opencode acp`) and Codex through a configurable 
 `:'<,'>AcpAct` is the unified range workflow. It opens a multiline instruction editor in `run` mode by default. In Normal mode, press `m` to toggle between:
 
 - `run`: execute the instruction now, using the selected range as the primary target and previously collected ranges as supporting context.
-- `context`: retain the selected range for a later shared run without starting an agent. Instructions are not stored per context, so the editor may be empty in this mode; any entered text is discarded with an explicit notification.
+- `context`: retain the selected range and its optional instruction for a later shared run without starting an agent. The instruction editor may be left empty when the range is supporting context only.
 
 The current mode is displayed in the window title. `<C-s>`, `:w`, and `:wq` submit the selected mode; `<C-a>` changes agent in Normal mode; `<Esc>` or `q` cancels without running or retaining the selection.
 
@@ -120,7 +122,7 @@ Use the harness when one instruction needs multiple ranges. The context set is p
 4. The plugin builds one prompt containing every current range and sends one ACP prompt in one session.
 5. Review the resulting task normally. The context set remains available for another iteration until explicitly cleared.
 
-The context set itself does not store per-range instructions: `AcpAct` creates a separate single-range task, while `AcpRun` creates one task from the complete context set. There is no sequential dispatch. A second pending harness run is refused. A stale or empty context blocks the combined run until it is removed or re-anchored. Unsaved buffer contents are read when the final prompt is constructed.
+Each context may store its own instruction, displayed in `AcpContextOpen` and included beside that range in the generated prompt. `AcpRun` also asks for one shared instruction that coordinates the complete context set; it still creates one task rather than a sequential batch. A second pending harness run is refused. A stale or empty context blocks the combined run until it is removed or re-anchored. Unsaved buffer contents are read when the final prompt is constructed.
 
 `:AcpContextOpen` renders each selection as a line-preserving code box with source line numbers. Selections longer than 20 lines show their first and last ten lines with an omitted-line count instead of being flattened into a single preview.
 
@@ -158,6 +160,8 @@ Session decisions are memory-only and cleared when the session ends. Destructive
 At task start, Git projects record HEAD, staged/unstaged state, relevant untracked files, hashes, loaded buffers, and a worktree baseline containing pre-existing user changes. Completion compares repository state to that baseline to identify added, modified, deleted, staged/unstaged, overlapping, and buffer-divergent files. Agent-reported summaries, tests, warnings, and files are metadata only; discrepancies from actual changes are shown.
 
 Use `:AcpReview`, `:AcpReviewTask [id]`, or `:AcpReviewQueue`. Review-buffer keys are:
+
+With the recommended local mappings, `<leader>xv` opens the latest review. No mapping is installed unless `mappings.review` is configured. The default `after_each` review policy intentionally leaves a completed run in `needs_review` until it is accepted, marked as needing changes, or safely reverted.
 
 | Key | Action |
 | --- | --- |

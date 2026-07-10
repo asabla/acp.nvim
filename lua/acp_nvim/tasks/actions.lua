@@ -84,9 +84,8 @@ function M.open(app, notify)
     cancel = function() M.cancel(app, notify) end,
     delete = function(id)
       if not id then return end
-      vim.ui.select({ "Remove context", "Keep context" }, { prompt = "Remove selected context?" }, function(choice)
-        if choice == "Remove context" then local ok, err = controller:remove_context(id); result(notify, ok, err, "context removed") end
-      end)
+      local ok, err = controller:remove_context(id)
+      result(notify, ok, err, "context removed")
     end,
     move = function(id, delta) if id then local ok, err = controller:move_context(id, delta); result(notify, ok, err) end end,
     jump = function(id)

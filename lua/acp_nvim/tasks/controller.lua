@@ -144,8 +144,8 @@ function Controller:create(opts)
   return task
 end
 
-function Controller:add_context(anchor)
-  local entry = Context.new(anchor)
+function Controller:add_context(anchor, opts)
+  local entry = Context.new(anchor, opts)
   self.contexts[#self.contexts + 1] = entry
   self:_changed()
   return entry
@@ -193,12 +193,16 @@ function Controller:create_harness(opts)
     return nil, "the previous run still needs review; accept it or choose a non-blocking review policy"
   end
   local ok, err = self:validate_contexts(); if not ok then return nil, err end
-  local anchors = {}
-  for _, entry in ipairs(self.contexts) do anchors[#anchors + 1] = vim.deepcopy(entry.anchor) end
+  local anchors, context_instructions = {}, {}
+  for _, entry in ipairs(self.contexts) do
+    anchors[#anchors + 1] = vim.deepcopy(entry.anchor)
+    context_instructions[#context_instructions + 1] = entry.instruction or ""
+  end
   local task = Model.new({
     project_root = self.root, anchor = anchors[1], anchors = anchors,
     instruction = assert(opts.instruction), provider = assert(opts.provider),
     session_policy = opts.session_policy or "new",
+    metadata = { context_instructions = context_instructions },
   })
   local added; added, err = self.queue:add(task); if not added then return nil, err end
   if self.queue.state == "paused" then

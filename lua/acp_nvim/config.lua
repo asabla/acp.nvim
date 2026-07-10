@@ -25,6 +25,7 @@ local defaults = {
     run = false,
     start_queue = false,
     cancel_task = false,
+    review = false,
   },
 }
 
