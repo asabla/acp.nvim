@@ -10,18 +10,29 @@ local Model = require("acp_nvim.tasks.model")
 local Persistence = require("acp_nvim.persistence")
 local Actions = require("acp_nvim.tasks.actions")
 local Execution = require("acp_nvim.tasks.execution")
+local SessionActions = require("acp_nvim.sessions.actions")
+local SessionIndex = require("acp_nvim.sessions.index")
 local input_ui = require("acp_nvim.ui.input")
 local queue_ui = require("acp_nvim.ui.queue")
 
 local M = {}
 local initial_config = assert(config_module.resolve())
 M.config = initial_config
-M.state = { connection = nil, sessions = nil, transcript = Transcript.new(), task_controller = nil }
+M.state = { connection = nil, sessions = nil, transcript = Transcript.new(), task_controller = nil, session_index = nil }
 transcript_ui.attach(M.state.transcript)
 
 local levels = { trace = 0, debug = 1, info = 2, warn = 3, error = 4 }
 local function notify(message, level)
   vim.notify("acp.nvim: " .. message, level or vim.log.levels.INFO)
+end
+M.notify = notify
+
+function M.sessions_index()
+  if not M.state.session_index then
+    M.state.session_index = SessionIndex.new(Persistence.new(), { cache_enabled = M.config.transcript_cache })
+    if M.state.session_index.load_error then notify(M.state.session_index.load_error, vim.log.levels.WARN) end
+  end
+  return M.state.session_index
 end
 
 function M.setup(opts)
@@ -71,7 +82,7 @@ function M.start(agent_name, callback, start_opts)
     end,
   })
   M.state.connection = connection
-  M.state.sessions = Manager.new(connection, M.state.transcript)
+  M.state.sessions = Manager.new(connection, M.state.transcript, { provider = name, index = M.sessions_index() })
   local ok, start_err = connection:start(function(init_err)
     if init_err then if callback then callback(init_err) end; return end
     if start_opts.create_session == false then
@@ -214,6 +225,30 @@ function M.queue_clear() return Actions.clear(M, notify) end
 function M.task_cancel(id) return Actions.cancel(M, notify, id) end
 function M.task_retry(id) return Actions.retry(M, notify, id) end
 function M.queue_open() return Actions.open(M, notify) end
+function M.sessions_open() return SessionActions.open(M) end
+function M.session_new(provider)
+  provider = provider or M.config.default_agent
+  local connection = M.state.connection
+  if connection and connection.process_state == "running" and connection.initialization_state == "initialized" and connection.agent_name == provider then
+    return M.state.sessions:create(Persistence.project_root(), function(err, session)
+      if err then notify(err, vim.log.levels.ERROR) else notify("new session " .. session.id) end
+    end)
+  end
+  return M.start(provider)
+end
+function M.session_load()
+  return SessionActions.choose(M, "Load ACP session", function(entry) if entry then SessionActions.load(M, entry) end end)
+end
+function M.session_resume()
+  return SessionActions.choose(M, "Resume ACP session", function(entry) if entry then SessionActions.resume(M, entry) end end)
+end
+function M.session_delete_local()
+  return SessionActions.choose(M, "Remove local ACP session", function(entry)
+    if not entry then return end
+    local ok, err = M.sessions_index():remove(entry.provider, entry.session_id)
+    if not ok then notify(err, vim.log.levels.ERROR) else notify("local session entry removed") end
+  end)
+end
 
 function M.apply_mappings()
   local mappings = M.config.mappings

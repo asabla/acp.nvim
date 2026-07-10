@@ -9,6 +9,8 @@ local defaults = {
   log_level = "warn",
   request_timeout = 30000,
   immediate_session_policy = "new",
+  transcript_cache = true,
+  session_picker = false,
   queue = {
     concurrency = 1,
     failure_policy = "pause",
@@ -74,6 +76,10 @@ function M.resolve(opts)
   end
   if config.immediate_session_policy ~= "new" and config.immediate_session_policy ~= "current" then
     return nil, "immediate_session_policy must be 'new' or 'current'"
+  end
+  if type(config.transcript_cache) ~= "boolean" then return nil, "transcript_cache must be boolean" end
+  if config.session_picker ~= false and type(config.session_picker) ~= "function" then
+    return nil, "session_picker must be false or a function"
   end
   if type(config.mappings) ~= "table" then return nil, "mappings must be a table" end
   for name, lhs in pairs(config.mappings) do

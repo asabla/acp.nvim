@@ -7,7 +7,7 @@ local function send(message)
 end
 
 local function response(id, result)
-  send({ jsonrpc = "2.0", id = id, result = result })
+  send({ jsonrpc = "2.0", id = id, result = result == nil and vim.NIL or result })
 end
 
 for line in io.lines() do
@@ -16,12 +16,27 @@ for line in io.lines() do
     if message.method == "initialize" then
       response(message.id, {
         protocolVersion = 1,
-        agentCapabilities = { sessionCapabilities = { close = {} } },
+        agentCapabilities = { loadSession = true, sessionCapabilities = { close = {}, list = {}, resume = {} } },
         agentInfo = { name = "fake-acp", version = "1.0.0" },
         authMethods = {},
       })
     elseif message.method == "session/new" then
       response(message.id, { sessionId = session_id })
+    elseif message.method == "session/list" then
+      response(message.id, { sessions = {
+        { sessionId = "listed-session", cwd = message.params.cwd or vim.fn.getcwd(), title = "Listed fake session", updatedAt = "2026-01-02T03:04:05Z" },
+      } })
+    elseif message.method == "session/load" then
+      local loaded = message.params.sessionId
+      send({ jsonrpc = "2.0", method = "session/update", params = {
+        sessionId = loaded, update = { sessionUpdate = "user_message_chunk", messageId = "load-user", content = { type = "text", text = "cached question" } },
+      } })
+      send({ jsonrpc = "2.0", method = "session/update", params = {
+        sessionId = loaded, update = { sessionUpdate = "agent_message_chunk", messageId = "load-agent", content = { type = "text", text = "cached answer" } },
+      } })
+      response(message.id, nil)
+    elseif message.method == "session/resume" then
+      response(message.id, {})
     elseif message.method == "session/prompt" then
       local text = message.params.prompt[1].text
       send({ jsonrpc = "2.0", method = "session/update", params = {

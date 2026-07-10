@@ -222,6 +222,64 @@ test("prompt construction uses unsaved buffer contents", function()
   cleanup_buffer(bufnr, path)
 end)
 
+test("session index falls back locally and deduplicates provider results", function()
+  local Index = require("acp_nvim.sessions.index")
+  local Persistence = require("acp_nvim.persistence")
+  local state_dir = vim.fn.tempname()
+  local index = Index.new(Persistence.new({ base_dir = state_dir }))
+  index:upsert({ provider = "fake", session_id = "one", cwd = "/tmp/project", title = "Local title", updated_at = "2026-01-01T00:00:00Z" })
+  equal(#index:all({ provider = "fake" }), 1)
+  local merged = index:merge_provider("fake", {
+    { sessionId = "one", cwd = "/tmp/project", title = "Provider title", updatedAt = "2026-01-02T00:00:00Z" },
+    { sessionId = "two", cwd = "/tmp/other", title = "Second", updatedAt = "2026-01-03T00:00:00Z" },
+  })
+  equal(#merged, 2); equal(index:get("fake", "one").title, "Provider title")
+  local reloaded = Index.new(Persistence.new({ base_dir = state_dir }))
+  equal(reloaded:get("fake", "one").availability, "local_only")
+  vim.fn.delete(state_dir, "rf")
+end)
+
+test("transcript restoration preserves order without duplicate events", function()
+  local Transcript = require("acp_nvim.sessions.transcript")
+  local transcript = Transcript.new()
+  local events = {
+    { kind = "user", session_id = "one", message_id = "u1", text = "question", timestamp = 1 },
+    { kind = "agent", session_id = "one", message_id = "a1", text = "answer", timestamp = 2 },
+    { kind = "plan", session_id = "one", event_id = "p1", entries = { { content = "step" } }, timestamp = 3 },
+  }
+  equal(transcript:restore(events), 3)
+  equal(transcript:restore(events), 0)
+  equal(#transcript:events_for("one"), 3)
+  equal(transcript.entries[2].text, "answer")
+end)
+
+test("session operations reject absent capabilities", function()
+  local Manager = require("acp_nvim.sessions.manager")
+  local Transcript = require("acp_nvim.sessions.transcript")
+  local connection = { agent_name = "none", agent_capabilities = {}, initialization_state = "initialized" }
+  local manager = Manager.new(connection, Transcript.new())
+  local ok, list_err = manager:list({}, function() end)
+  equal(ok, nil); truthy(list_err:match("local indexed sessions"))
+  local load_ok, load_err = manager:load("id", "/tmp", function() end)
+  equal(load_ok, nil); truthy(load_err:match("cached transcript"))
+  local resume_ok, resume_err = manager:resume("id", "/tmp", function() end)
+  equal(resume_ok, nil); truthy(resume_err:match("session/load"))
+end)
+
+test("session discovery falls back to the offline local index", function()
+  local Actions = require("acp_nvim.sessions.actions")
+  local Index = require("acp_nvim.sessions.index")
+  local Persistence = require("acp_nvim.persistence")
+  local state_dir = vim.fn.tempname()
+  local index = Index.new(Persistence.new({ base_dir = state_dir }))
+  index:upsert({ provider = "fake", session_id = "offline", cwd = "/tmp/project", title = "Offline session" })
+  local app = { state = {}, sessions_index = function() return index end }
+  local discovered, warning
+  Actions.discover(app, { query = "offline" }, function(err, entries, note) equal(err, nil); discovered, warning = entries, note end)
+  equal(#discovered, 1); truthy(warning:match("local index"))
+  vim.fn.delete(state_dir, "rf")
+end)
+
 local function queue_task(id, dependencies)
   return require("acp_nvim.tasks.model").new({
     id = id, project_root = "/tmp/project", instruction = id, provider = "fake", dependencies = dependencies or {},
@@ -379,7 +437,8 @@ test("task and queue commands are registered", function()
   require("acp_nvim.commands").setup()
   for _, name in ipairs({
     "AcpAct", "AcpQueue", "AcpQueueOpen", "AcpQueueStart", "AcpQueuePause",
-    "AcpQueueResume", "AcpQueueClear", "AcpTaskCancel", "AcpTaskRetry",
+    "AcpQueueResume", "AcpQueueClear", "AcpTaskCancel", "AcpTaskRetry", "AcpSessions",
+    "AcpSessionNew", "AcpSessionLoad", "AcpSessionResume", "AcpSessionDeleteLocal",
   }) do equal(vim.fn.exists(":" .. name), 2, name .. " was not registered") end
 end)
 
@@ -393,6 +452,36 @@ local function new_connection(on_event)
     on_event = on_event,
   })
 end
+
+test("session list load and resume follow negotiated capabilities", function()
+  local Index = require("acp_nvim.sessions.index")
+  local Manager = require("acp_nvim.sessions.manager")
+  local Persistence = require("acp_nvim.persistence")
+  local Transcript = require("acp_nvim.sessions.transcript")
+  local state_dir = vim.fn.tempname()
+  local transcript, manager = Transcript.new(), nil
+  local connection = new_connection(function(kind, data)
+    if kind == "session_update" and manager then manager:handle_update(data) end
+  end)
+  local initialized = false
+  connection:start(function(err) equal(err, nil); initialized = true end)
+  wait_for(function() return initialized end)
+  manager = Manager.new(connection, transcript, { provider = "fake", index = Index.new(Persistence.new({ base_dir = state_dir })) })
+  local listed
+  truthy(manager:list({ cwd = root }, function(err, sessions) equal(err, nil); listed = sessions end))
+  wait_for(function() return listed ~= nil end)
+  equal(#listed, 1); equal(listed[1].session_id, "listed-session")
+  local loaded
+  truthy(manager:load("listed-session", root, function(err, session) equal(err, nil); loaded = session end))
+  wait_for(function() return loaded ~= nil end)
+  equal(#transcript:events_for("listed-session"), 2)
+  local resumed
+  truthy(manager:resume("listed-session", root, function(err, session) equal(err, nil); resumed = session end))
+  wait_for(function() return resumed ~= nil end)
+  equal(#transcript:events_for("listed-session"), 2)
+  connection:stop(100); wait_for(function() return connection.process_state == "stopped" end)
+  vim.fn.delete(state_dir, "rf")
+end)
 
 test("anchored task executes through a fake ACP session", function()
   local acp = require("acp_nvim")

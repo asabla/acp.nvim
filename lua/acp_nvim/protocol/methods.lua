@@ -1,6 +1,7 @@
 return {
   initialize = "initialize",
   session_new = "session/new",
+  session_list = "session/list",
   session_load = "session/load",
   session_resume = "session/resume",
   session_close = "session/close",
