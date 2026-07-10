@@ -737,6 +737,29 @@ test("context UI renders line-preserving code boxes for selected ranges", functi
   cleanup_buffer(bufnr, path); vim.fn.delete(state_dir, "rf")
 end)
 
+test("context UI reuses its named buffer after a Lua module reload", function()
+  local Controller = require("acp_nvim.tasks.controller")
+  local Persistence = require("acp_nvim.persistence")
+  local module_name = "acp_nvim.ui.queue"
+  local QueueUi = require(module_name)
+  local state_dir = vim.fn.tempname()
+  local controller = Controller.new({
+    root = "/tmp/project", store = Persistence.new({ base_dir = state_dir }),
+    queue_config = { review_policy = "never" }, execute = function() end,
+  })
+  local original = QueueUi.open(controller, {})
+  package.loaded[module_name] = nil
+  local Reloaded = require(module_name)
+  local reused = Reloaded.open(controller, {})
+  equal(reused, original)
+  equal(vim.api.nvim_buf_get_name(reused), "acp://context")
+  for _, win in ipairs(vim.fn.win_findbuf(reused)) do vim.api.nvim_win_close(win, true) end
+  if vim.api.nvim_buf_is_valid(reused) then vim.api.nvim_buf_delete(reused, { force = true }) end
+  QueueUi.buffer, QueueUi.window = nil, nil
+  Reloaded.buffer, Reloaded.window = nil, nil
+  vim.fn.delete(state_dir, "rf")
+end)
+
 test("task and queue commands are registered", function()
   require("acp_nvim.commands").setup()
   for _, name in ipairs({

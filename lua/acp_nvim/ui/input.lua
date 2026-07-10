@@ -60,7 +60,7 @@ function M.open(opts)
   local width = math.min(80, math.max(40, vim.o.columns - 12))
   local height = math.min(12, math.max(6, math.floor(vim.o.lines * 0.25)))
   local buf = vim.api.nvim_create_buf(false, true)
-  vim.api.nvim_buf_set_name(buf, "acp://instruction")
+  vim.api.nvim_buf_set_name(buf, ("acp://instruction/%d"):format(buf))
   vim.bo[buf].buftype, vim.bo[buf].bufhidden, vim.bo[buf].filetype = "acwrite", "wipe", "markdown"
   vim.bo[buf].swapfile = false
   vim.api.nvim_buf_set_lines(buf, 0, -1, false, vim.split(opts.initial or "", "\n", { plain = true }))

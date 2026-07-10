@@ -105,13 +105,26 @@ local function configure_buffer(buf)
   for _, map in ipairs(maps) do vim.keymap.set("n", map[1], map[2], { buffer = buf, desc = map[3], silent = true }) end
 end
 
+local function existing_context_buffer()
+  for _, bufnr in ipairs(vim.api.nvim_list_bufs()) do
+    if vim.api.nvim_buf_is_valid(bufnr) and vim.api.nvim_buf_get_name(bufnr) == "acp://context" then
+      return bufnr
+    end
+  end
+end
+
 function M.open(controller, actions)
   M.controller, M.actions = controller, actions
   if not M.buffer or not vim.api.nvim_buf_is_valid(M.buffer) then
-    M.buffer = vim.api.nvim_create_buf(false, true)
-    vim.api.nvim_buf_set_name(M.buffer, "acp://context")
-    configure_buffer(M.buffer)
+    M.buffer = existing_context_buffer()
+    if not M.buffer then
+      M.buffer = vim.api.nvim_create_buf(false, true)
+      vim.api.nvim_buf_set_name(M.buffer, "acp://context")
+    elseif not vim.api.nvim_buf_is_loaded(M.buffer) then
+      vim.fn.bufload(M.buffer)
+    end
   end
+  configure_buffer(M.buffer)
   if not M.subscriptions[controller] then
     M.subscriptions[controller] = true
     controller:subscribe(function() if M.controller == controller then vim.schedule(M.render) end end)
