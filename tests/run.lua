@@ -280,6 +280,88 @@ test("session discovery falls back to the offline local index", function()
   vim.fn.delete(state_dir, "rf")
 end)
 
+local function permission_params(session_id, kind, command)
+  return {
+    sessionId = session_id,
+    toolCall = {
+      toolCallId = "tool-1", title = "Run formatter", kind = kind or "execute",
+      rawInput = { command = command or "pnpm test", rationale = "Validate the change", env = { SECRET = "hidden" } },
+      locations = { { path = "/tmp/project/file.lua" } },
+    },
+    options = {
+      { optionId = "allow", name = "Allow once", kind = "allow_once" },
+      { optionId = "deny", name = "Deny", kind = "reject_once" },
+    },
+  }
+end
+
+test("permission decisions transition state and remain session scoped", function()
+  local Controller = require("acp_nvim.permissions.controller")
+  local Persistence = require("acp_nvim.persistence")
+  local Transcript = require("acp_nvim.sessions.transcript")
+  local state_dir, opened, states, resolved = vim.fn.tempname(), {}, {}, {}
+  local ui = { open = function(request, actions) opened[#opened + 1] = { request = request, actions = actions } end }
+  local controller = Controller.new({
+    store = Persistence.new({ base_dir = state_dir }), transcript = Transcript.new(), ui = ui,
+    on_state = function(state) states[#states + 1] = state end,
+  })
+  local params = permission_params("session-one")
+  controller:handle(params, function(id, outcome) resolved[#resolved + 1] = { id, outcome } end, { agent = "fake", cwd = "/tmp/project" })
+  equal(states[1], "waiting_permission"); equal(opened[1].request.files[1], "/tmp/project/file.lua")
+  opened[1].actions.allow_session()
+  equal(resolved[1], { "allow", "selected" }); equal(states[2], "running")
+  controller:handle(params, function(id, outcome) resolved[#resolved + 1] = { id, outcome } end, { agent = "fake", cwd = "/tmp/project" })
+  equal(#opened, 1); equal(resolved[2], { "allow", "selected" })
+  controller:clear_session("session-one")
+  controller:handle(params, function() end, { agent = "fake", cwd = "/tmp/project" })
+  equal(#opened, 2)
+  local history = Persistence.new({ base_dir = state_dir }):load_global("permissions", {})
+  truthy(#history >= 2); equal(history[1].command, nil)
+  vim.fn.delete(state_dir, "rf")
+end)
+
+test("sensitive permission operations are never remembered", function()
+  local Controller = require("acp_nvim.permissions.controller")
+  local Persistence = require("acp_nvim.persistence")
+  local Transcript = require("acp_nvim.sessions.transcript")
+  local state_dir, opened = vim.fn.tempname(), {}
+  local controller = Controller.new({
+    store = Persistence.new({ base_dir = state_dir }), transcript = Transcript.new(),
+    ui = { open = function(_, actions) opened[#opened + 1] = actions end },
+  })
+  local params = permission_params("danger", "delete", "rm -rf generated")
+  controller:handle(params, function() end, { agent = "fake", cwd = "/tmp/project" })
+  opened[1].allow_session()
+  controller:handle(params, function() end, { agent = "fake", cwd = "/tmp/project" })
+  equal(#opened, 2)
+  vim.fn.delete(state_dir, "rf")
+end)
+
+test("permission wait pauses and resolution resumes queue state", function()
+  local Permission = require("acp_nvim.permissions.controller")
+  local Persistence = require("acp_nvim.persistence")
+  local Queue = require("acp_nvim.tasks.queue")
+  local Transcript = require("acp_nvim.sessions.transcript")
+  local Model = require("acp_nvim.tasks.model")
+  local state_dir, permission_actions = vim.fn.tempname(), nil
+  local queue = Queue.new({ review_policy = "never", executor = function() end })
+  local task = Model.new({ id = "permission-task", project_root = "/tmp", instruction = "x", provider = "fake" })
+  queue:add(task); queue:start()
+  local permission = Permission.new({
+    store = Persistence.new({ base_dir = state_dir }), transcript = Transcript.new(),
+    ui = { open = function(_, actions) permission_actions = actions end },
+    on_state = function(state)
+      if state == "waiting_permission" then Model.transition(task, state); queue:pause("waiting for agent permission")
+      elseif state == "running" then Model.transition(task, state); queue:resume() end
+    end,
+  })
+  permission:handle(permission_params("one"), function() end, { agent = "fake", cwd = "/tmp" })
+  equal(task.status, "waiting_permission"); equal(queue.state, "paused")
+  permission_actions.allow_once()
+  equal(task.status, "running"); equal(queue.state, "running")
+  vim.fn.delete(state_dir, "rf")
+end)
+
 local function queue_task(id, dependencies)
   return require("acp_nvim.tasks.model").new({
     id = id, project_root = "/tmp/project", instruction = id, provider = "fake", dependencies = dependencies or {},

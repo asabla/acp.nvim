@@ -10,6 +10,7 @@ function Manager.new(connection, transcript, opts)
   return setmetatable({
     connection = connection, transcript = transcript, sessions = {}, active_session_id = nil,
     provider = opts.provider or connection.agent_name, index = opts.index,
+    on_session_end = opts.on_session_end,
   }, Manager)
 end
 
@@ -194,6 +195,7 @@ function Manager:close(callback)
     self.sessions[session.id] = nil
     self.active_session_id = nil
     session.status = "closed"
+    if self.on_session_end then self.on_session_end(session.id) end
     if callback then callback(nil) end
   end
   if capabilities.supports(self.connection.agent_capabilities, "sessionCapabilities.close") then

@@ -12,13 +12,14 @@ local Actions = require("acp_nvim.tasks.actions")
 local Execution = require("acp_nvim.tasks.execution")
 local SessionActions = require("acp_nvim.sessions.actions")
 local SessionIndex = require("acp_nvim.sessions.index")
+local PermissionController = require("acp_nvim.permissions.controller")
 local input_ui = require("acp_nvim.ui.input")
 local queue_ui = require("acp_nvim.ui.queue")
 
 local M = {}
 local initial_config = assert(config_module.resolve())
 M.config = initial_config
-M.state = { connection = nil, sessions = nil, transcript = Transcript.new(), task_controller = nil, session_index = nil }
+M.state = { connection = nil, sessions = nil, transcript = Transcript.new(), task_controller = nil, session_index = nil, permissions = nil }
 transcript_ui.attach(M.state.transcript)
 
 local levels = { trace = 0, debug = 1, info = 2, warn = 3, error = 4 }
@@ -33,6 +34,30 @@ function M.sessions_index()
     if M.state.session_index.load_error then notify(M.state.session_index.load_error, vim.log.levels.WARN) end
   end
   return M.state.session_index
+end
+
+function M.permissions()
+  if M.state.permissions then return M.state.permissions end
+  M.state.permissions = PermissionController.new({
+    store = Persistence.new(), transcript = M.state.transcript,
+    open_transcript = function() M.transcript() end,
+    cancel_task = function() M.task_cancel() end,
+    on_state = function(state)
+      local controller = M.state.task_controller
+      if not controller then return end
+      local queue, task = controller.queue, controller.queue:get(controller.queue.active_task_id)
+      if not task then return end
+      if state == "waiting_permission" and task.status == "running" then
+        Model.transition(task, "waiting_permission")
+        if queue.state == "running" then queue:pause("waiting for agent permission") end
+      elseif state == "running" and task.status == "waiting_permission" then
+        Model.transition(task, "running")
+        if queue.state == "paused" and queue.pause_reason == "waiting for agent permission" then queue:resume() end
+      end
+      controller:touch()
+    end,
+  })
+  return M.state.permissions
 end
 
 function M.setup(opts)
@@ -65,24 +90,21 @@ function M.start(agent_name, callback, start_opts)
         notify(data.message, vim.log.levels.ERROR)
       elseif kind == "stderr" and levels[M.config.log_level] <= levels.debug then
         M.state.transcript:add("status", { text = "stderr: " .. data.text:gsub("%s+$", "") })
-      elseif kind == "exit" and M.state.sessions then M.state.sessions:on_connection_exit(data) end
-      if kind == "permission" and M.state.task_controller then
-        local queue = M.state.task_controller.queue
-        local task = queue:get(queue.active_task_id)
-        if task and task.status == "running" then
-          Model.transition(task, "waiting_permission")
-          if queue.state == "running" then queue:pause("waiting for agent permission") end
-          M.state.task_controller:touch()
-        end
-      elseif kind == "permission_resolved" and M.state.task_controller then
-        local queue = M.state.task_controller.queue
-        local task = queue:get(queue.active_task_id)
-        if task and task.status == "waiting_permission" then Model.transition(task, "running"); M.state.task_controller:touch() end
+      elseif kind == "exit" and M.state.sessions then
+        M.state.sessions:on_connection_exit(data)
+        if M.state.permissions then M.state.permissions:clear_all() end
       end
+    end,
+    on_permission_request = function(params, resolve)
+      local session = M.state.sessions and M.state.sessions.sessions[params.sessionId]
+      M.permissions():handle(params, resolve, { agent = name, cwd = session and session.cwd or connection.cwd })
     end,
   })
   M.state.connection = connection
-  M.state.sessions = Manager.new(connection, M.state.transcript, { provider = name, index = M.sessions_index() })
+  M.state.sessions = Manager.new(connection, M.state.transcript, {
+    provider = name, index = M.sessions_index(),
+    on_session_end = function(id) if M.state.permissions then M.state.permissions:clear_session(id) end end,
+  })
   local ok, start_err = connection:start(function(init_err)
     if init_err then if callback then callback(init_err) end; return end
     if start_opts.create_session == false then

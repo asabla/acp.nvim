@@ -22,6 +22,7 @@ function Connection.new(opts)
     pending_permission_requests = {},
     last_error = nil,
     on_event = opts.on_event,
+    permission_handler = opts.on_permission_request,
     process = nil,
     rpc = nil,
     stop_timer = nil,
@@ -107,28 +108,18 @@ end
 function Connection:_permission_request(params, reply, id)
   self.pending_permission_requests[id] = { params = params, reply = reply }
   self:_emit("permission", params)
-  local options = params.options or {}
-  if #options == 0 then
+  local resolved = false
+  local function resolve(option_id, outcome)
+    if resolved or not self.pending_permission_requests[id] then return end
+    resolved = true
     self.pending_permission_requests[id] = nil
-    reply({ outcome = { outcome = "cancelled" } })
-    self:_emit("permission_resolved", { request = params, outcome = "cancelled" })
-    return
+    local value = outcome == "selected" and { outcome = "selected", optionId = option_id } or { outcome = "cancelled" }
+    reply({ outcome = value })
+    self:_emit("permission_resolved", { request = params, outcome = value.outcome, option_id = option_id })
   end
-  vim.ui.select(options, {
-    prompt = params.title or "Agent requests permission",
-    format_item = function(item) return item.name or item.label or item.optionId or item.kind or "permission option" end,
-  }, function(choice)
-    local pending = self.pending_permission_requests[id]
-    if not pending then return end
-    self.pending_permission_requests[id] = nil
-    if choice then
-      reply({ outcome = { outcome = "selected", optionId = choice.optionId } })
-      self:_emit("permission_resolved", { request = params, outcome = "selected", option_id = choice.optionId })
-    else
-      reply({ outcome = { outcome = "cancelled" } })
-      self:_emit("permission_resolved", { request = params, outcome = "cancelled" })
-    end
-  end)
+  if not self.permission_handler then resolve(nil, "cancelled"); return end
+  local ok, err = pcall(self.permission_handler, params, resolve, self)
+  if not ok then self:_fail("permission handler failed", err); resolve(nil, "cancelled") end
 end
 
 function Connection:request(method, params, callback, opts)
