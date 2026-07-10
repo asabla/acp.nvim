@@ -1,0 +1,168 @@
+local root = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h:h")
+vim.opt.runtimepath:prepend(root)
+
+local failures = 0
+local count = 0
+
+local function equal(actual, expected, message)
+  if not vim.deep_equal(actual, expected) then
+    error((message or "values differ") .. "\nexpected: " .. vim.inspect(expected) .. "\nactual: " .. vim.inspect(actual), 2)
+  end
+end
+
+local function truthy(value, message)
+  if not value then error(message or "expected a truthy value", 2) end
+end
+
+local function wait_for(predicate, message, timeout)
+  truthy(vim.wait(timeout or 2000, predicate, 10), message or "timed out")
+end
+
+local function test(name, body)
+  count = count + 1
+  local ok, err = xpcall(body, debug.traceback)
+  if ok then io.stdout:write("ok " .. count .. " - " .. name .. "\n")
+  else failures = failures + 1; io.stderr:write("not ok " .. count .. " - " .. name .. "\n" .. err .. "\n") end
+end
+
+test("process frames partial JSON messages", function()
+  local Process = require("acp_nvim.transport.process")
+  local lines = {}
+  local process = Process.new({ command = { "unused" }, on_message = function(line) lines[#lines + 1] = line end })
+  process:_stdout('{"one":')
+  equal(#lines, 0)
+  process:_stdout('1}\n')
+  equal(lines, { '{"one":1}' })
+end)
+
+test("process frames multiple messages in one chunk", function()
+  local Process = require("acp_nvim.transport.process")
+  local lines = {}
+  local process = Process.new({ command = { "unused" }, on_message = function(line) lines[#lines + 1] = line end })
+  process:_stdout('{"one":1}\n{"two":2}\n')
+  equal(lines, { '{"one":1}', '{"two":2}' })
+end)
+
+test("JSON-RPC correlates requests and responses", function()
+  local JsonRpc = require("acp_nvim.transport.jsonrpc")
+  local sent, result = {}, nil
+  local rpc = JsonRpc.new({ send = function(message) sent[#sent + 1] = message; return true end })
+  local id = rpc:request("example", { value = 1 }, function(err, value) equal(err, nil); result = value end)
+  equal(id, 1); equal(sent[1].id, 1)
+  rpc:handle_line(vim.json.encode({ jsonrpc = "2.0", id = id, result = { answer = 42 } }))
+  equal(result, { answer = 42 }); equal(next(rpc.pending), nil)
+end)
+
+test("JSON-RPC handles incoming requests", function()
+  local JsonRpc = require("acp_nvim.transport.jsonrpc")
+  local sent = {}
+  local rpc = JsonRpc.new({ send = function(message) sent[#sent + 1] = message; return true end })
+  rpc:on_request("client/question", function(params) return { echoed = params.value } end)
+  rpc:handle_line(vim.json.encode({ jsonrpc = "2.0", id = 9, method = "client/question", params = { value = "yes" } }))
+  equal(sent[1], { jsonrpc = "2.0", id = 9, result = { echoed = "yes" } })
+end)
+
+test("JSON-RPC times out pending requests", function()
+  local JsonRpc = require("acp_nvim.transport.jsonrpc")
+  local received
+  local rpc = JsonRpc.new({ timeout = 20, send = function() return true end })
+  rpc:request("slow", {}, function(err) received = err end)
+  wait_for(function() return received ~= nil end, "timeout callback did not run", 500)
+  equal(received.code, JsonRpc.errors.timeout); equal(next(rpc.pending), nil)
+end)
+
+test("malformed JSON does not corrupt a later message", function()
+  local JsonRpc = require("acp_nvim.transport.jsonrpc")
+  local errors, notified = 0, false
+  local rpc = JsonRpc.new({ send = function() return true end, on_error = function() errors = errors + 1 end })
+  rpc:on_notification("valid", function() notified = true end)
+  local ok = rpc:handle_line("{broken")
+  equal(ok, nil)
+  rpc:handle_line(vim.json.encode({ jsonrpc = "2.0", method = "valid", params = {} }))
+  equal(errors, 1); truthy(notified)
+end)
+
+test("configuration rejects malformed and unknown agent commands", function()
+  local config = require("acp_nvim.config")
+  local resolved, err = config.resolve({ agents = { opencode = { command = {} } } })
+  equal(resolved, nil); truthy(err:match("non%-empty list"))
+  resolved, err = config.resolve({ default_agent = "missing" })
+  equal(resolved, nil); truthy(err:match("not configured"))
+end)
+
+local function new_connection(on_event)
+  local Connection = require("acp_nvim.transport.connection")
+  return Connection.new({
+    agent_name = "fake",
+    command = { vim.v.progpath, "--clean", "--headless", "-l", root .. "/tests/fixtures/fake_acp_server.lua" },
+    cwd = root,
+    timeout = 1000,
+    on_event = on_event,
+  })
+end
+
+test("process exit cleans up connection state and pending requests", function()
+  local exited = false
+  local connection = new_connection(function(kind) if kind == "exit" then exited = true end end)
+  local initialized = false
+  truthy(connection:start(function(err) equal(err, nil); initialized = true end))
+  wait_for(function() return initialized end, "connection did not initialize")
+  connection.rpc:request("never/responds", {}, { timeout = 0 }, function() end)
+  connection:notify("test/exit", {})
+  wait_for(function() return exited end, "fake process did not exit")
+  equal(connection.process_state, "stopped")
+  equal(connection.initialization_state, "uninitialized")
+  equal(next(connection.rpc.pending), nil)
+end)
+
+test("session state transitions through prompt and cancellation", function()
+  local Transcript = require("acp_nvim.sessions.transcript")
+  local Manager = require("acp_nvim.sessions.manager")
+  local transcript = Transcript.new()
+  local manager
+  local connection = new_connection(function(kind, data)
+    if kind == "session_update" and manager then manager:handle_update(data) end
+  end)
+  local initialized = false
+  truthy(connection:start(function(err) equal(err, nil); initialized = true end))
+  wait_for(function() return initialized end)
+  manager = Manager.new(connection, transcript)
+  local created = false
+  manager:create(root, function(err) equal(err, nil); created = true end)
+  wait_for(function() return created end)
+  equal(manager:active().status, "ready")
+  local completed = false
+  manager:prompt("hello", function(err, result) equal(err, nil); equal(result.stopReason, "end_turn"); completed = true end)
+  equal(manager:active().status, "prompting")
+  wait_for(function() return completed end)
+  equal(manager:active().status, "ready")
+  truthy(vim.iter(transcript.entries):any(function(entry) return entry.kind == "agent" and entry.text == "stream: hello" end))
+  manager:prompt("wait", function(err, result) equal(err, nil); equal(result.stopReason, "cancelled"); completed = "cancelled" end)
+  wait_for(function() return manager:active().status == "prompting" end)
+  truthy(manager:cancel()); equal(manager:active().status, "cancelling")
+  wait_for(function() return completed == "cancelled" end)
+  equal(manager:active().status, "ready"); equal(manager:active().stop_reason, "cancelled")
+  truthy(connection:stop(100))
+  wait_for(function() return connection.process_state == "stopped" end)
+end)
+
+test("connection can stop and restart", function()
+  local connection = new_connection()
+  local starts = 0
+  truthy(connection:start(function(err) equal(err, nil); starts = starts + 1 end))
+  wait_for(function() return starts == 1 end)
+  truthy(connection:stop(100))
+  wait_for(function() return connection.process_state == "stopped" end)
+  truthy(connection:start(function(err) equal(err, nil); starts = starts + 1 end))
+  wait_for(function() return starts == 2 end)
+  equal(connection.initialization_state, "initialized")
+  truthy(connection:stop(100))
+  wait_for(function() return connection.process_state == "stopped" end)
+end)
+
+io.stdout:write(("1..%d\n"):format(count))
+if failures > 0 then
+  io.stderr:write(("%d test(s) failed\n"):format(failures))
+  vim.cmd("cquit 1")
+end
+vim.cmd("quit")
