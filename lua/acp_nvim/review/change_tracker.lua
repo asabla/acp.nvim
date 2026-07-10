@@ -101,27 +101,32 @@ function M.capture(root, relevant_paths, callback)
       callback({ kind = "filesystem", root = root, files = files, truncated = truncated, buffers = buffer_snapshot(root) })
       return
     end
-    parallel(root, {
-      head = { "rev-parse", "HEAD" }, baseline_ref = { "stash", "create", "acp.nvim baseline" },
-      status = { "status", "--porcelain=v1" }, staged = { "diff", "--cached", "--name-status" },
-      staged_patch = { "diff", "--cached", "--binary" },
-      unstaged = { "diff", "--name-status" }, untracked = { "ls-files", "--others", "--exclude-standard" },
-    }, function(result)
-      local untracked = lines(result.untracked)
-      local snapshots = snapshot_paths(root, untracked)
-      for _, path in ipairs(relevant_paths or {}) do
-        local relative = vim.fs.normalize(path):sub(1, #vim.fs.normalize(root) + 1) == vim.fs.normalize(root) .. "/"
-          and vim.fs.normalize(path):sub(#vim.fs.normalize(root) + 2) or path
-        if not snapshots[relative] then snapshots[relative] = read_file(root .. "/" .. relative) end
+    run(root, { "stash", "create", "acp.nvim baseline" }, function(baseline_ref, baseline_error)
+      if baseline_ref == nil then
+        callback({ kind = "error", root = root, error = "cannot capture Git worktree baseline: " .. tostring(baseline_error) })
+        return
       end
-      callback({
-        kind = "git", root = root, head = result.head and vim.trim(result.head) or nil,
-        baseline_ref = result.baseline_ref and vim.trim(result.baseline_ref) ~= "" and vim.trim(result.baseline_ref) or vim.trim(result.head or ""),
-        status = result.status or "", dirty_files = set_from_status((result.staged or "") .. (result.unstaged or "")),
-        staged_files = set_from_status(result.staged), unstaged_files = set_from_status(result.unstaged),
-        staged_patch = result.staged_patch or "",
-        untracked_files = untracked, snapshots = snapshots, buffers = buffer_snapshot(root),
-      })
+      parallel(root, {
+        head = { "rev-parse", "HEAD" }, status = { "status", "--porcelain=v1" },
+        staged = { "diff", "--cached", "--name-status" }, staged_patch = { "diff", "--cached", "--binary" },
+        unstaged = { "diff", "--name-status" }, untracked = { "ls-files", "--others", "--exclude-standard" },
+      }, function(result)
+        local untracked = lines(result.untracked)
+        local snapshots = snapshot_paths(root, untracked)
+        for _, path in ipairs(relevant_paths or {}) do
+          local relative = vim.fs.normalize(path):sub(1, #vim.fs.normalize(root) + 1) == vim.fs.normalize(root) .. "/"
+            and vim.fs.normalize(path):sub(#vim.fs.normalize(root) + 2) or path
+          if not snapshots[relative] then snapshots[relative] = read_file(root .. "/" .. relative) end
+        end
+        callback({
+          kind = "git", root = root, head = result.head and vim.trim(result.head) or nil,
+          baseline_ref = vim.trim(baseline_ref) ~= "" and vim.trim(baseline_ref) or vim.trim(result.head or ""),
+          status = result.status or "", dirty_files = set_from_status((result.staged or "") .. (result.unstaged or "")),
+          staged_files = set_from_status(result.staged), unstaged_files = set_from_status(result.unstaged),
+          staged_patch = result.staged_patch or "",
+          untracked_files = untracked, snapshots = snapshots, buffers = buffer_snapshot(root),
+        })
+      end)
     end)
   end)
 end
@@ -148,6 +153,7 @@ local function divergence(root, baseline, changed)
 end
 
 function M.finish(baseline, callback)
+  if baseline.kind == "error" then callback({ kind = "error", root = baseline.root, files = {}, buffer_conflicts = {}, error = baseline.error }); return end
   if baseline.kind == "filesystem" then
     local current, truncated = scan(baseline.root)
     local changed = {}

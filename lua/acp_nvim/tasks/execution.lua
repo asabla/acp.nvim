@@ -19,6 +19,7 @@ function M.run(app, task, done)
   if not prompt then done(prompt_meta); return end
   local target_buffer_baseline = buffer_baseline(task)
   ChangeTracker.capture(task.project_root, { task.anchor and task.anchor.path }, function(change_baseline)
+    if change_baseline.kind == "error" then done(change_baseline.error); return end
     task.base_git_head = change_baseline.head
     local transcript_start = #app.state.transcript.entries
     app.ensure_connection(task.provider, function(connection_error)
