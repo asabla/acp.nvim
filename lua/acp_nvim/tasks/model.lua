@@ -1,5 +1,23 @@
 local M = {}
 
+---@class AcpTask
+---@field id string
+---@field project_root string
+---@field anchor AcpAnchor|nil
+---@field instruction string
+---@field provider string
+---@field status "draft"|"queued"|"blocked"|"running"|"waiting_permission"|"needs_review"|"completed"|"failed"|"cancelled"|"stale"
+---@field session_policy "new"|"current"|"named"
+---@field session_id string|nil
+---@field dependencies string[]
+---@field created_at string
+---@field started_at string|nil
+---@field completed_at string|nil
+---@field base_git_head string|nil
+---@field result table|nil
+---@field attempts table[]
+---@field metadata table
+
 M.statuses = {
   draft = true, queued = true, blocked = true, running = true,
   waiting_permission = true, needs_review = true, completed = true,

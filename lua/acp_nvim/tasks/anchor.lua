@@ -1,5 +1,18 @@
 local M = {}
 
+---@class AcpAnchor
+---@field path string Absolute normalized path.
+---@field start_line integer 0-based start line.
+---@field start_col integer 0-based start byte column.
+---@field end_line integer 0-based end line.
+---@field end_col integer 0-based, end-exclusive byte column.
+---@field selected_text string
+---@field selected_hash string
+---@field context_before string[]
+---@field context_after string[]
+---@field extmark_id integer|nil
+---@field buffer_changedtick integer|nil
+
 M.namespace = vim.api.nvim_create_namespace("acp_nvim_tasks")
 M.context_lines = 2
 M.nearby_lines = 50
