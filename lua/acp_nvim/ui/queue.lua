@@ -7,6 +7,28 @@ local function short(text, width)
   return #text > width and text:sub(1, width - 1) .. "…" or text
 end
 
+local function display_path(path, root)
+  local normalized_path = vim.fs.normalize(path)
+  local normalized_root = vim.fs.normalize(root):gsub("/$", "")
+  if normalized_path:sub(1, #normalized_root + 1) == normalized_root .. "/" then
+    return normalized_path:sub(#normalized_root + 2)
+  end
+  return normalized_path
+end
+
+local function code_preview(text, start_line)
+  local source = vim.split(text or "", "\n", { plain = true })
+  local shown = {}
+  if #source <= 20 then
+    for index, line in ipairs(source) do shown[#shown + 1] = { number = start_line + index, text = line } end
+  else
+    for index = 1, 10 do shown[#shown + 1] = { number = start_line + index, text = source[index] } end
+    shown[#shown + 1] = { omitted = #source - 20 }
+    for index = #source - 9, #source do shown[#shown + 1] = { number = start_line + index, text = source[index] } end
+  end
+  return shown, #tostring(start_line + #source)
+end
+
 local function selected_id()
   if not M.buffer or vim.api.nvim_get_current_buf() ~= M.buffer then return nil end
   local line = vim.api.nvim_win_get_cursor(0)[1]
@@ -26,7 +48,7 @@ function M.render()
     "ACP Harness Context",
     ("selected: %d · harness: %s"):format(#contexts, active and active.status or "idle"),
     "",
-    "s run one instruction with all contexts · c cancel run · d remove · K/J reorder · <CR> jump · R re-anchor · C clear · t transcript",
+    "s run one shared instruction with all contexts · c cancel run · d remove · K/J reorder · <CR> jump · R re-anchor · C clear · t transcript",
     "",
   }
   M.line_to_id = {}
@@ -34,13 +56,28 @@ function M.render()
     local anchor = entry.anchor
     local current = Anchor.current(anchor)
     M.line_to_id[#lines + 1] = entry.id
-    lines[#lines + 1] = ("%d. [%s] %s:%d-%d"):format(index, entry.status, anchor.path, current.start_line + 1, current.end_line + 1)
-    lines[#lines + 1] = "    " .. short(current.text or anchor.selected_text, 100)
+    lines[#lines + 1] = ("%d. [%s] %s:%d-%d"):format(
+      index,
+      entry.status,
+      display_path(anchor.path, M.controller.root),
+      current.start_line + 1,
+      current.end_line + 1
+    )
+    lines[#lines + 1] = "    ┌─ selected code"
+    local preview, number_width = code_preview(current.text or anchor.selected_text, current.start_line)
+    for _, code_line in ipairs(preview) do
+      if code_line.omitted then
+        lines[#lines + 1] = ("    %s │ … %d lines omitted …"):format(string.rep(" ", number_width), code_line.omitted)
+      else
+        lines[#lines + 1] = ("    %" .. number_width .. "d │ %s"):format(code_line.number, code_line.text)
+      end
+    end
+    lines[#lines + 1] = "    └─"
     if entry.error then lines[#lines + 1] = "    error: " .. short(entry.error, 100) end
     if entry.legacy_instruction then lines[#lines + 1] = "    migrated from legacy task: " .. short(entry.legacy_instruction, 80) end
     lines[#lines + 1] = ""
   end
-  if #contexts == 0 then lines[#lines + 1] = "No context selected. Navigate to relevant code and use :AcpQueue on each range." end
+  if #contexts == 0 then lines[#lines + 1] = "No context selected. Use :AcpAct for an instructed range or :AcpContext to collect shared context." end
   if active then
     lines[#lines + 1] = ""
     lines[#lines + 1] = ("Active run: [%s] %s · agent: %s · session: %s"):format(active.status, short(active.instruction, 80), active.provider, active.session_id or "starting")

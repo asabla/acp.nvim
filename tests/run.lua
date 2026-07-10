@@ -607,7 +607,7 @@ test("queue load retains tasks when queue ordering state is missing", function()
   equal(queue.order, { "one", "two" })
 end)
 
-test("context UI renders deterministic selected ranges", function()
+test("context UI renders line-preserving code boxes for selected ranges", function()
   local Controller = require("acp_nvim.tasks.controller")
   local Persistence = require("acp_nvim.persistence")
   local QueueUi = require("acp_nvim.ui.queue")
@@ -616,12 +616,15 @@ test("context UI renders deterministic selected ranges", function()
     root = "/tmp/project", store = Persistence.new({ base_dir = state_dir }),
     queue_config = { failure_policy = "pause", review_policy = "none" }, execute = function() end,
   })
-  local bufnr, path = fixture_buffer({ "before", "selected context", "after" })
-  controller:add_context(assert(require("acp_nvim.tasks.anchor").capture(bufnr, 1, 0, 1, 16)))
+  local bufnr, path = fixture_buffer({ "before", "first selected", "second selected", "after" })
+  controller:add_context(assert(require("acp_nvim.tasks.anchor").capture(bufnr, 1, 0, 2, 15)))
   local buf = QueueUi.open(controller, {})
   local rendered = table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "\n")
   truthy(rendered:match("ACP Harness Context")); truthy(rendered:match("selected: 1"))
-  truthy(rendered:match("selected context", 1, true))
+  truthy(rendered:match("┌─ selected code", 1, true))
+  truthy(rendered:match("2 │ first selected", 1, true))
+  truthy(rendered:match("3 │ second selected", 1, true))
+  equal(rendered:match("first selected second selected", 1, true), nil)
   for _, win in ipairs(vim.fn.win_findbuf(buf)) do vim.api.nvim_win_close(win, true) end
   if vim.api.nvim_buf_is_valid(buf) then vim.api.nvim_buf_delete(buf, { force = true }) end
   QueueUi.buffer, QueueUi.window = nil, nil
