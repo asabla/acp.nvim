@@ -111,6 +111,7 @@ function Connection:_permission_request(params, reply, id)
   if #options == 0 then
     self.pending_permission_requests[id] = nil
     reply({ outcome = { outcome = "cancelled" } })
+    self:_emit("permission_resolved", { request = params, outcome = "cancelled" })
     return
   end
   vim.ui.select(options, {
@@ -122,8 +123,10 @@ function Connection:_permission_request(params, reply, id)
     self.pending_permission_requests[id] = nil
     if choice then
       reply({ outcome = { outcome = "selected", optionId = choice.optionId } })
+      self:_emit("permission_resolved", { request = params, outcome = "selected", option_id = choice.optionId })
     else
       reply({ outcome = { outcome = "cancelled" } })
+      self:_emit("permission_resolved", { request = params, outcome = "cancelled" })
     end
   end)
 end

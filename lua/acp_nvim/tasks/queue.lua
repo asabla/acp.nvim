@@ -126,7 +126,7 @@ function Queue:_dispatch()
       if self.failure_policy == "pause" then
         self.state, self.pause_reason = "paused", "task failed: " .. tostring(execution_error)
       end
-    elseif self.review_policy == "after_each" then
+    elseif self.review_policy == "after_each" or (type(result) == "table" and result.possible_buffer_conflict) then
       Model.finish_attempt(task, "needs_review", result)
       Model.transition(task, "needs_review")
       task.result = result
@@ -230,13 +230,21 @@ function Queue:snapshot()
 end
 
 function Queue:load(tasks, snapshot)
-  self.tasks, self.order = {}, vim.deepcopy((snapshot and snapshot.order) or {})
+  self.tasks, self.order = {}, {}
+  local requested_order = vim.deepcopy((snapshot and snapshot.order) or {})
+  local present = {}
   for _, task in ipairs(tasks or {}) do
     self.tasks[task.id] = task
     if task.status == "running" or task.status == "waiting_permission" then
       Model.transition(task, "failed", "execution was interrupted by editor shutdown")
       Model.finish_attempt(task, "failed", { error = task.last_error })
     end
+  end
+  for _, id in ipairs(requested_order) do
+    if self.tasks[id] and not present[id] then self.order[#self.order + 1], present[id] = id, true end
+  end
+  for _, task in ipairs(tasks or {}) do
+    if not present[task.id] then self.order[#self.order + 1], present[task.id] = task.id, true end
   end
   self.state = snapshot and snapshot.state or "idle"
   if self.state == "running" then self.state = "paused" end

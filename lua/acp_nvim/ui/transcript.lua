@@ -12,6 +12,7 @@ local function entry_lines(entry)
     end
     return lines
   elseif entry.kind == "error" then return { "", "[error] " .. (entry.text or "Unknown error") }
+  elseif entry.kind == "warning" then return { "", "[warning] " .. (entry.text or "Warning") }
   elseif entry.kind == "complete" then return { "", "[complete] " .. (entry.text or "Prompt completed") }
   elseif entry.kind == "session" or entry.kind == "status" then return { "[" .. entry.kind .. "] " .. (entry.text or "") }
   end

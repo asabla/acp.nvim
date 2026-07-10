@@ -75,7 +75,6 @@ local function put_extmark(anchor, bufnr, label)
     end_col = anchor.end_col,
     right_gravity = false,
     end_right_gravity = true,
-    hl_group = "Visual",
     virt_text = { { label or " ACP task", "Comment" } },
     virt_text_pos = "eol",
   })

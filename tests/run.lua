@@ -294,6 +294,95 @@ test("queue blocks incomplete dependencies", function()
   queue:start(); equal(queue.state, "paused"); equal(started, {})
 end)
 
+test("queue pauses instead of executing a stale anchor", function()
+  local Queue = require("acp_nvim.tasks.queue")
+  local executed = false
+  local queue = Queue.new({
+    executor = function() executed = true end,
+    validate = function() return nil, "selection disappeared" end,
+  })
+  local task = queue_task("stale")
+  queue:add(task); queue:start()
+  equal(task.status, "stale"); equal(queue.state, "paused"); equal(executed, false)
+end)
+
+test("after-each review pauses before dispatching the next task", function()
+  local Queue = require("acp_nvim.tasks.queue")
+  local started = {}
+  local queue = Queue.new({ executor = function(task, done) started[#started + 1] = task.id; done(nil, {}) end })
+  queue:add(queue_task("one")); queue:add(queue_task("two")); queue:start()
+  equal(queue:get("one").status, "needs_review"); equal(queue.state, "paused"); equal(started, { "one" })
+  queue:approve("one"); queue:resume()
+  equal(started, { "one", "two" })
+end)
+
+test("task controller restores a persisted queue and anchor", function()
+  local Anchor = require("acp_nvim.tasks.anchor")
+  local Controller = require("acp_nvim.tasks.controller")
+  local Persistence = require("acp_nvim.persistence")
+  local state_dir = vim.fn.tempname()
+  local store = Persistence.new({ base_dir = state_dir })
+  local bufnr, path = fixture_buffer({ "before", "target", "after" })
+  local root = vim.fs.dirname(path)
+  local controller = Controller.new({
+    root = root, store = store, queue_config = { failure_policy = "pause", review_policy = "none" }, execute = function() end,
+  })
+  local task = controller:create({ anchor = assert(Anchor.capture(bufnr, 1, 0, 1, 6)), instruction = "change target", provider = "fake" })
+  local restored = Controller.new({
+    root = root, store = store, queue_config = { failure_policy = "pause", review_policy = "none" }, execute = function() end,
+  })
+  equal(restored.queue:get(task.id).instruction, "change target")
+  equal(restored.queue:get(task.id).status, "queued")
+  truthy(restored.queue:get(task.id).anchor.extmark_id)
+  cleanup_buffer(bufnr, path); vim.fn.delete(state_dir, "rf")
+end)
+
+test("line range capture includes complete selected lines", function()
+  local acp = require("acp_nvim")
+  local bufnr, path = fixture_buffer({ "first", "second", "third" })
+  local anchor = assert(acp.capture_range(bufnr, 1, 2))
+  equal(anchor.selected_text, "first\nsecond")
+  equal(anchor.start_line, 0); equal(anchor.end_line, 1); equal(anchor.end_col, 6)
+  cleanup_buffer(bufnr, path)
+end)
+
+test("queue load retains tasks when queue ordering state is missing", function()
+  local Queue = require("acp_nvim.tasks.queue")
+  local queue = Queue.new({ executor = function() end })
+  local one, two = queue_task("one"), queue_task("two")
+  one.status, two.status = "queued", "queued"
+  queue:load({ one, two }, { state = "paused", order = {} })
+  equal(queue.order, { "one", "two" })
+end)
+
+test("queue UI renders deterministic task details", function()
+  local Controller = require("acp_nvim.tasks.controller")
+  local Persistence = require("acp_nvim.persistence")
+  local QueueUi = require("acp_nvim.ui.queue")
+  local state_dir = vim.fn.tempname()
+  local controller = Controller.new({
+    root = "/tmp/project", store = Persistence.new({ base_dir = state_dir }),
+    queue_config = { failure_policy = "pause", review_policy = "none" }, execute = function() end,
+  })
+  controller.queue:add(queue_task("rendered"))
+  local buf = QueueUi.open(controller, {})
+  local rendered = table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "\n")
+  truthy(rendered:match("%[queued%] rendered"))
+  truthy(rendered:match("agent: fake")); truthy(rendered:match("attempts: 0"))
+  for _, win in ipairs(vim.fn.win_findbuf(buf)) do vim.api.nvim_win_close(win, true) end
+  if vim.api.nvim_buf_is_valid(buf) then vim.api.nvim_buf_delete(buf, { force = true }) end
+  QueueUi.buffer, QueueUi.window = nil, nil
+  vim.fn.delete(state_dir, "rf")
+end)
+
+test("task and queue commands are registered", function()
+  require("acp_nvim.commands").setup()
+  for _, name in ipairs({
+    "AcpAct", "AcpQueue", "AcpQueueOpen", "AcpQueueStart", "AcpQueuePause",
+    "AcpQueueResume", "AcpQueueClear", "AcpTaskCancel", "AcpTaskRetry",
+  }) do equal(vim.fn.exists(":" .. name), 2, name .. " was not registered") end
+end)
+
 local function new_connection(on_event)
   local Connection = require("acp_nvim.transport.connection")
   return Connection.new({
@@ -304,6 +393,34 @@ local function new_connection(on_event)
     on_event = on_event,
   })
 end
+
+test("anchored task executes through a fake ACP session", function()
+  local acp = require("acp_nvim")
+  local Anchor = require("acp_nvim.tasks.anchor")
+  local Manager = require("acp_nvim.sessions.manager")
+  local Model = require("acp_nvim.tasks.model")
+  local connection = new_connection(function(kind, data)
+    if kind == "session_update" and acp.state.sessions then acp.state.sessions:handle_update(data) end
+  end)
+  local initialized = false
+  truthy(connection:start(function(err) equal(err, nil); initialized = true end))
+  wait_for(function() return initialized end)
+  acp.state.connection = connection
+  acp.state.sessions = Manager.new(connection, acp.state.transcript)
+  local bufnr, path = fixture_buffer({ "local target = true", "return target" })
+  local task = Model.new({
+    project_root = vim.fs.dirname(path), anchor = assert(Anchor.capture(bufnr, 0, 0, 0, 19)),
+    instruction = "Rename the target clearly", provider = "fake", metadata = {},
+  })
+  local completed, execution_error, result = false
+  acp.execute_task(task, function(err, value) execution_error, result, completed = err, value, true end)
+  wait_for(function() return completed end, "task execution did not complete")
+  equal(execution_error, nil); equal(result.prompt_result.stopReason, "end_turn")
+  equal(task.session_id, "fake-session-1")
+  truthy(connection:stop(100)); wait_for(function() return connection.process_state == "stopped" end)
+  acp.state.connection, acp.state.sessions = nil, nil
+  cleanup_buffer(bufnr, path)
+end)
 
 test("process exit cleans up connection state and pending requests", function()
   local exited = false

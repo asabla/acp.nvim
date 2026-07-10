@@ -8,6 +8,20 @@ local defaults = {
   default_agent = "opencode",
   log_level = "warn",
   request_timeout = 30000,
+  immediate_session_policy = "new",
+  queue = {
+    concurrency = 1,
+    failure_policy = "pause",
+    review_policy = "after_each",
+    session_policy = "new_per_task",
+  },
+  mappings = {
+    act = false,
+    queue = false,
+    open_queue = false,
+    start_queue = false,
+    cancel_task = false,
+  },
 }
 
 local valid_levels = { trace = true, debug = true, info = true, warn = true, error = true }
@@ -47,6 +61,25 @@ function M.resolve(opts)
   end
   if type(config.request_timeout) ~= "number" or config.request_timeout <= 0 then
     return nil, "request_timeout must be a positive number"
+  end
+  if type(config.queue) ~= "table" or config.queue.concurrency ~= 1 then
+    return nil, "queue.concurrency must be 1"
+  end
+  if config.queue.failure_policy ~= "pause" then return nil, "queue.failure_policy must be 'pause'" end
+  if config.queue.review_policy ~= "after_each" and config.queue.review_policy ~= "none" then
+    return nil, "queue.review_policy must be 'after_each' or 'none'"
+  end
+  if config.queue.session_policy ~= "new_per_task" and config.queue.session_policy ~= "current" then
+    return nil, "queue.session_policy must be 'new_per_task' or 'current'"
+  end
+  if config.immediate_session_policy ~= "new" and config.immediate_session_policy ~= "current" then
+    return nil, "immediate_session_policy must be 'new' or 'current'"
+  end
+  if type(config.mappings) ~= "table" then return nil, "mappings must be a table" end
+  for name, lhs in pairs(config.mappings) do
+    if lhs ~= false and (type(lhs) ~= "string" or lhs == "") then
+      return nil, ("mappings.%s must be false or a non-empty string"):format(name)
+    end
   end
   return config
 end

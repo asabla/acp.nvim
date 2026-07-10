@@ -4,11 +4,19 @@ local Connection = require("acp_nvim.transport.connection")
 local Manager = require("acp_nvim.sessions.manager")
 local Transcript = require("acp_nvim.sessions.transcript")
 local transcript_ui = require("acp_nvim.ui.transcript")
+local Anchor = require("acp_nvim.tasks.anchor")
+local Controller = require("acp_nvim.tasks.controller")
+local Model = require("acp_nvim.tasks.model")
+local Persistence = require("acp_nvim.persistence")
+local Actions = require("acp_nvim.tasks.actions")
+local Execution = require("acp_nvim.tasks.execution")
+local input_ui = require("acp_nvim.ui.input")
+local queue_ui = require("acp_nvim.ui.queue")
 
 local M = {}
 local initial_config = assert(config_module.resolve())
 M.config = initial_config
-M.state = { connection = nil, sessions = nil, transcript = Transcript.new() }
+M.state = { connection = nil, sessions = nil, transcript = Transcript.new(), task_controller = nil }
 transcript_ui.attach(M.state.transcript)
 
 local levels = { trace = 0, debug = 1, info = 2, warn = 3, error = 4 }
@@ -20,10 +28,12 @@ function M.setup(opts)
   local config, err = config_module.resolve(opts)
   if not config then error("acp.nvim: " .. err, 2) end
   M.config = config
+  M.apply_mappings()
   return M
 end
 
-function M.start(agent_name, callback)
+function M.start(agent_name, callback, start_opts)
+  start_opts = start_opts or {}
   if M.state.connection and M.state.connection.process_state ~= "stopped" then
     local err = "an agent connection is already running; use :AcpStop first"
     notify(err, vim.log.levels.ERROR); return nil, err
@@ -45,12 +55,30 @@ function M.start(agent_name, callback)
       elseif kind == "stderr" and levels[M.config.log_level] <= levels.debug then
         M.state.transcript:add("status", { text = "stderr: " .. data.text:gsub("%s+$", "") })
       elseif kind == "exit" and M.state.sessions then M.state.sessions:on_connection_exit(data) end
+      if kind == "permission" and M.state.task_controller then
+        local queue = M.state.task_controller.queue
+        local task = queue:get(queue.active_task_id)
+        if task and task.status == "running" then
+          Model.transition(task, "waiting_permission")
+          if queue.state == "running" then queue:pause("waiting for agent permission") end
+          M.state.task_controller:touch()
+        end
+      elseif kind == "permission_resolved" and M.state.task_controller then
+        local queue = M.state.task_controller.queue
+        local task = queue:get(queue.active_task_id)
+        if task and task.status == "waiting_permission" then Model.transition(task, "running"); M.state.task_controller:touch() end
+      end
     end,
   })
   M.state.connection = connection
   M.state.sessions = Manager.new(connection, M.state.transcript)
   local ok, start_err = connection:start(function(init_err)
     if init_err then if callback then callback(init_err) end; return end
+    if start_opts.create_session == false then
+      notify("started " .. name)
+      if callback then callback(nil) end
+      return
+    end
     M.state.sessions:create(connection.cwd, function(session_err, session)
       if session_err then notify(session_err, vim.log.levels.ERROR)
       else
@@ -63,6 +91,137 @@ function M.start(agent_name, callback)
   if not ok then notify(start_err, vim.log.levels.ERROR); return nil, start_err end
   notify("starting " .. name .. "…")
   return true
+end
+
+local function wait_until_stopped(callback, attempts)
+  attempts = attempts or 0
+  if not M.state.connection or M.state.connection.process_state == "stopped" then callback(); return end
+  if attempts >= 100 then callback("timed out waiting for the previous agent to stop"); return end
+  vim.defer_fn(function() wait_until_stopped(callback, attempts + 1) end, 20)
+end
+
+function M.ensure_connection(agent_name, callback)
+  local connection = M.state.connection
+  if connection and connection.process_state == "running" and connection.initialization_state == "initialized" and connection.agent_name == agent_name then
+    callback(nil); return
+  end
+  if connection and connection.process_state == "running" and connection.initialization_state == "initializing" and connection.agent_name == agent_name then
+    local attempts = 0
+    local function await_initialization()
+      attempts = attempts + 1
+      if connection.initialization_state == "initialized" then callback(nil)
+      elseif connection.initialization_state == "failed" or connection.process_state == "stopped" then callback(connection.last_error or "agent initialization failed")
+      elseif attempts >= 150 then callback("timed out waiting for agent initialization")
+      else vim.defer_fn(await_initialization, 20) end
+    end
+    await_initialization()
+    return
+  end
+  local function start()
+    local ok, err = M.start(agent_name, callback, { create_session = false })
+    if not ok then callback(err) end
+  end
+  if connection and connection.process_state ~= "stopped" then
+    local ok, err = M.stop()
+    if not ok then callback(err); return end
+    wait_until_stopped(function(stop_err) if stop_err then callback(stop_err) else start() end end)
+  else start() end
+end
+
+local function controller_root()
+  local path = vim.api.nvim_buf_get_name(0)
+  return Persistence.project_root(path ~= "" and path or vim.fn.getcwd())
+end
+
+function M.tasks(path)
+  local root = path and Persistence.project_root(path) or controller_root()
+  if M.state.task_controller and M.state.task_controller.root == root then return M.state.task_controller end
+  local controller
+  controller = Controller.new({
+    root = root,
+    store = Persistence.new(),
+    queue_config = M.config.queue,
+    notify = notify,
+    execute = function(task, done) M.execute_task(task, done) end,
+    cancel = function() return M.cancel() end,
+  })
+  M.state.task_controller = controller
+  return controller
+end
+
+function M.execute_task(task, done)
+  return Execution.run(M, task, done)
+end
+
+function M.capture_range(bufnr, line1, line2)
+  local last = vim.api.nvim_buf_get_lines(bufnr, line2 - 1, line2, false)[1] or ""
+  return Anchor.capture(bufnr, line1 - 1, 0, line2 - 1, #last, { label = " ACP draft" })
+end
+
+function M.open_task_input(range, default_action)
+  local anchor, err = M.capture_range(range.bufnr, range.line1, range.line2)
+  if not anchor then notify(err, vim.log.levels.ERROR); return nil, err end
+  local names = agents.names(M.config)
+  input_ui.open({
+    agent = M.config.default_agent,
+    agents = names,
+    on_cancel = function() Anchor.detach(anchor) end,
+    on_submit = function(instruction, action, provider)
+      action = action or default_action
+      local controller = M.tasks(anchor.path)
+      local immediate = action == "run"
+      local policy = immediate and M.config.immediate_session_policy
+        or (M.config.queue.session_policy == "new_per_task" and "new" or "current")
+      local task, create_error = controller:create({
+        anchor = anchor, instruction = instruction, provider = provider,
+        session_policy = policy, immediate = immediate,
+      })
+      if not task then notify(create_error, vim.log.levels.ERROR); Anchor.detach(anchor); return end
+      notify(immediate and "task started" or "task queued")
+      queue_ui.render()
+    end,
+  })
+  return true
+end
+
+function M.act_range(bufnr, line1, line2) return M.open_task_input({ bufnr = bufnr, line1 = line1, line2 = line2 }, "run") end
+function M.queue_range(bufnr, line1, line2) return M.open_task_input({ bufnr = bufnr, line1 = line1, line2 = line2 }, "queue") end
+
+local pending_operator
+function M.operator_act() pending_operator = "run"; vim.go.operatorfunc = "v:lua.require'acp_nvim'.operator_callback"; return "g@" end
+function M.operator_queue() pending_operator = "queue"; vim.go.operatorfunc = "v:lua.require'acp_nvim'.operator_callback"; return "g@" end
+function M.operator_callback(kind)
+  local start_mark, end_mark = vim.api.nvim_buf_get_mark(0, "["), vim.api.nvim_buf_get_mark(0, "]")
+  local start_line, start_col, end_line, end_col = start_mark[1] - 1, start_mark[2], end_mark[1] - 1, end_mark[2] + 1
+  if kind == "line" then start_col = 0; end_col = #(vim.api.nvim_buf_get_lines(0, end_line, end_line + 1, false)[1] or "") end
+  local anchor, err = Anchor.capture(0, start_line, start_col, end_line, end_col, { label = " ACP draft" })
+  if not anchor then notify(err, vim.log.levels.ERROR); return end
+  local action = pending_operator; pending_operator = nil
+  local names = agents.names(M.config)
+  input_ui.open({ agent = M.config.default_agent, agents = names, on_cancel = function() Anchor.detach(anchor) end,
+    on_submit = function(instruction, chosen_action, provider)
+      local immediate = (chosen_action or action) == "run"
+      local policy = immediate and M.config.immediate_session_policy or (M.config.queue.session_policy == "new_per_task" and "new" or "current")
+      M.tasks(anchor.path):create({ anchor = anchor, instruction = instruction, provider = provider, session_policy = policy, immediate = immediate })
+    end,
+  })
+end
+
+function M.queue_start() return Actions.start(M, notify) end
+function M.queue_pause() return Actions.pause(M, notify) end
+function M.queue_resume() return Actions.resume(M, notify) end
+function M.queue_clear() return Actions.clear(M, notify) end
+function M.task_cancel(id) return Actions.cancel(M, notify, id) end
+function M.task_retry(id) return Actions.retry(M, notify, id) end
+function M.queue_open() return Actions.open(M, notify) end
+
+function M.apply_mappings()
+  local mappings = M.config.mappings
+  if mappings.act then vim.keymap.set("x", mappings.act, ":<C-U>'<,'>AcpAct<CR>", { desc = "Act on selected code" }) end
+  if mappings.queue then vim.keymap.set("x", mappings.queue, ":<C-U>'<,'>AcpQueue<CR>", { desc = "Queue selected code" }) end
+  if mappings.open_queue then vim.keymap.set("n", mappings.open_queue, "<Cmd>AcpQueueOpen<CR>", { desc = "Open ACP queue" }) end
+  if mappings.start_queue then vim.keymap.set("n", mappings.start_queue, "<Cmd>AcpQueueStart<CR>", { desc = "Start ACP queue" }) end
+  if mappings.cancel_task then vim.keymap.set("n", mappings.cancel_task, "<Cmd>AcpTaskCancel<CR>", { desc = "Cancel ACP task" }) end
 end
 
 function M.prompt(text, callback)
