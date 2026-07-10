@@ -10,16 +10,46 @@
 
 ## Installation
 
-With `lazy.nvim`:
+The repository is currently intended to be loaded from a local checkout. With
+`lazy.nvim`, add a plugin spec such as `lua/plugins/acp.lua`:
 
 ```lua
-{
-  "your-name/acp.nvim",
-  config = function()
-    require("acp_nvim").setup()
-  end,
+return {
+  {
+    dir = vim.fn.expand("~/code/private/acp.nvim"),
+    name = "acp.nvim",
+    event = "VeryLazy",
+    config = function()
+      require("acp_nvim").setup({
+        default_agent = "opencode",
+        mappings = {
+          act = "<leader>xa",          -- Visual mode
+          context = "<leader>xc",      -- Visual mode
+          open_context = "<leader>xo",
+          run = "<leader>xr",
+          cancel_task = "<leader>xx",
+        },
+      })
+    end,
+  },
 }
 ```
+
+Adjust `dir` if the checkout lives elsewhere. Once the plugin is published,
+replace `dir` and `name` with the GitHub repository spec, for example
+`"OWNER/acp.nvim"`; the rest of the configuration can stay unchanged.
+
+The `<leader>x` mappings above avoid taking over an existing `<leader>a` group.
+They also work with `which-key.nvim` from their mapping descriptions; an
+optional explicit group can be registered with:
+
+```lua
+require("which-key").add({ { "<leader>x", group = "ACP" } })
+```
+
+OpenCode must be installed separately for the default `opencode acp` command.
+The Codex adapter additionally requires `pnpm` for the default command. Neither
+agent is downloaded or started while Neovim loads this plugin.
 
 ## Configuration
 
