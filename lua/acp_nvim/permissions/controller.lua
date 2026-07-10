@@ -57,11 +57,13 @@ end
 
 function Controller:handle(params, resolve, context)
   local request = details(params, context)
+  request.allow_once_available = option(params, { "allow_once" }) ~= nil
+  request.deny_once_available = option(params, { "reject_once" }) ~= nil
   self.transcript:add("permission", { text = request.tool_name, permission = vim.deepcopy(request), session_id = request.session_id })
   if self.on_state then self.on_state("waiting_permission", request) end
   local session = self.decisions[request.session_id]
   local allowed = session and session[signature(request)]
-  local allow_option = option(params, { "allow_once", "allow_always" })
+  local allow_option = option(params, { "allow_once" })
   if allowed and allow_option and not sensitive(request) then
     self:_record(request, "allow_session_auto")
     resolve(allow_option.optionId, "selected")
@@ -73,16 +75,23 @@ function Controller:handle(params, resolve, context)
       self.decisions[request.session_id] = self.decisions[request.session_id] or {}
       self.decisions[request.session_id][signature(request)] = true
     end
+    if not selected then
+      decision = decision .. "_unsupported"
+      self.transcript:add("error", {
+        text = "Agent did not offer a one-shot permission option; permanent permission choices are not used",
+        session_id = request.session_id,
+      })
+    end
     self:_record(request, decision)
     if selected then resolve(selected.optionId, "selected") else resolve(nil, "cancelled") end
     if cancel and self.cancel_task then self.cancel_task() end
     if self.on_state then self.on_state(cancel and "cancelled" or "running", request) end
   end
   self.ui.open(request, {
-    allow_once = function() finish("allow_once", option(params, { "allow_once", "allow_always" })) end,
-    allow_session = function() finish("allow_session", option(params, { "allow_once", "allow_always" }), true) end,
-    deny = function() finish("deny", option(params, { "reject_once", "reject_always" })) end,
-    deny_cancel = function() finish("deny_cancel", option(params, { "reject_once", "reject_always" }), false, true) end,
+    allow_once = function() finish("allow_once", option(params, { "allow_once" })) end,
+    allow_session = function() finish("allow_session", option(params, { "allow_once" }), true) end,
+    deny = function() finish("deny", option(params, { "reject_once" })) end,
+    deny_cancel = function() finish("deny_cancel", option(params, { "reject_once" }), false, true) end,
     transcript = function() if self.open_transcript then self.open_transcript() end end,
   })
 end

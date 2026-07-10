@@ -3,7 +3,7 @@ local M = {}
 local defaults = {
   agents = {
     opencode = { command = { "opencode", "acp" } },
-    codex = { command = { "npx", "-y", "@agentclientprotocol/codex-acp" } },
+    codex = { command = { "pnpm", "dlx", "@agentclientprotocol/codex-acp" } },
   },
   default_agent = "opencode",
   log_level = "warn",

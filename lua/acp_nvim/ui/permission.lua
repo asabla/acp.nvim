@@ -28,7 +28,9 @@ function M.open(request, actions)
     "Working directory: " .. value(request.cwd),
     "Affected files: " .. (#request.files > 0 and table.concat(request.files, ", ") or "unknown"),
     "Rationale: " .. value(request.rationale), "",
-    "a allow once · s allow for session · d deny · c deny and cancel task · t transcript",
+    (request.allow_once_available and "a allow once · s allow for session" or "allow unavailable (agent only offered a permanent choice)"),
+    (request.deny_once_available and "d deny · c deny and cancel task" or "deny unavailable (agent only offered a permanent choice)"),
+    "t open transcript",
   }
   vim.bo[M.buffer].modifiable = true
   vim.api.nvim_buf_set_lines(M.buffer, 0, -1, false, lines)

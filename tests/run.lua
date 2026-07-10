@@ -88,6 +88,8 @@ test("configuration rejects malformed and unknown agent commands", function()
   equal(resolved, nil); truthy(err:match("non%-empty list"))
   resolved, err = config.resolve({ default_agent = "missing" })
   equal(resolved, nil); truthy(err:match("not configured"))
+  resolved = assert(config.resolve())
+  equal(resolved.agents.codex.command, { "pnpm", "dlx", "@agentclientprotocol/codex-acp" })
 end)
 
 local function fixture_buffer(lines)
@@ -334,6 +336,23 @@ test("sensitive permission operations are never remembered", function()
   opened[1].allow_session()
   controller:handle(params, function() end, { agent = "fake", cwd = "/tmp/project" })
   equal(#opened, 2)
+  vim.fn.delete(state_dir, "rf")
+end)
+
+test("permission controller never selects provider-wide allow options", function()
+  local Controller = require("acp_nvim.permissions.controller")
+  local Persistence = require("acp_nvim.persistence")
+  local Transcript = require("acp_nvim.sessions.transcript")
+  local state_dir, actions, resolved = vim.fn.tempname(), nil, nil
+  local params = permission_params("no-global")
+  params.options = { { optionId = "global", name = "Always allow", kind = "allow_always" } }
+  local controller = Controller.new({
+    store = Persistence.new({ base_dir = state_dir }), transcript = Transcript.new(),
+    ui = { open = function(_, values) actions = values end },
+  })
+  controller:handle(params, function(id, outcome) resolved = { id, outcome } end, { agent = "fake", cwd = "/tmp" })
+  actions.allow_session()
+  equal(resolved, { nil, "cancelled" })
   vim.fn.delete(state_dir, "rf")
 end)
 
@@ -799,6 +818,24 @@ test("review decisions persist on the task model", function()
   local controller = { queue = { list = function() return { task } end, get = function(_, id) return id == task.id and task or nil end }, touch = function() touched = touched + 1 end }
   truthy(Review.new(controller):accept(task.id))
   equal(task.status, "completed"); equal(task.review.decision, "accepted"); equal(touched, 1)
+end)
+
+test("review UI renders authoritative and reported differences", function()
+  local ReviewUi = require("acp_nvim.ui.review")
+  local task = queue_task("review-render")
+  task.status, task.session_id = "needs_review", "session-1"
+  task.result = {
+    change_record = { kind = "git", root = "/tmp", head = "abc123", files = { { status = "M", path = "actual.lua" } }, overlap = {}, buffer_conflicts = {} },
+    reported = { summary = "Updated the selection", tests = { "pnpm test passed" }, warnings = {} },
+    discrepancies = { detected_not_reported = { "actual.lua" }, reported_not_detected = {} },
+  }
+  local buf = ReviewUi.open({}, { task }, {})
+  local content = table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "\n")
+  truthy(content:match("ACP Change Review")); truthy(content:match("M actual.lua"))
+  truthy(content:match("detected but not reported: actual.lua")); truthy(content:match("pnpm test passed"))
+  for _, win in ipairs(vim.fn.win_findbuf(buf)) do vim.api.nvim_win_close(win, true) end
+  if vim.api.nvim_buf_is_valid(buf) then vim.api.nvim_buf_delete(buf, { force = true }) end
+  ReviewUi.buffer, ReviewUi.window = nil, nil
 end)
 
 io.stdout:write(("1..%d\n"):format(count))

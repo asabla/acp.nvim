@@ -1,12 +1,12 @@
 # acp.nvim
 
-`acp.nvim` is an early Neovim client for coding agents that implement the [Agent Client Protocol (ACP)](https://agentclientprotocol.com/). This foundation release provides stdio transport, ACP connection/session lifecycle management, streamed updates, cancellation, and a minimal transcript. It is intentionally not a full chat UI.
+`acp.nvim` is an early Neovim client for code-oriented work with agents that implement the [Agent Client Protocol (ACP)](https://agentclientprotocol.com/). It provides anchored instructions, persistent sequential queues, session discovery, explicit permission decisions, streamed transcripts, and authoritative change review. It is intentionally not a general-purpose chat UI.
 
 ## Requirements
 
 - Neovim 0.10 or newer (`vim.system()` is required)
 - One supported ACP agent for interactive use; tests use a bundled fake server
-- `pnpm` to run the development test command
+- `pnpm` to run the development test command and the default Codex adapter command
 
 ## Installation
 
@@ -23,29 +23,26 @@ With `lazy.nvim`:
 
 ## Configuration
 
-Processes are started only by `:AcpStart`, never by `setup()`.
+`setup()` validates and stores configuration but never starts a process.
 
 ```lua
 require("acp_nvim").setup({
   agents = {
-    opencode = {
-      command = { "opencode", "acp" },
-    },
+    opencode = { command = { "opencode", "acp" } },
     codex = {
-      command = {
-        "npx",
-        "-y",
-        "@agentclientprotocol/codex-acp",
-      },
+      command = { "pnpm", "dlx", "@agentclientprotocol/codex-acp" },
     },
   },
   default_agent = "opencode",
   log_level = "warn",
   immediate_session_policy = "new",
+  transcript_cache = true,
+  -- Optional: function(entries, callback, opts) ... end
+  session_picker = false,
   queue = {
     concurrency = 1,
     failure_policy = "pause",
-    review_policy = "after_each",
+    review_policy = "after_each", -- "after_each", "after_queue", or "never"
     session_policy = "new_per_task",
   },
   -- No mappings are installed unless configured.
@@ -59,29 +56,22 @@ require("acp_nvim").setup({
 })
 ```
 
-Either command can be replaced with any ACP-compatible stdio command. Commands must be non-empty lists of non-empty strings. The configured default must name a configured agent.
+Either agent command can be replaced with any ACP-compatible stdio command. Commands must be non-empty lists of non-empty strings.
 
-## Supported agents
-
-- OpenCode: `opencode acp`
-- Codex: a configurable ACP-compatible command (the default uses `@agentclientprotocol/codex-acp`)
-
-Claude Code is not supported yet.
+Supported agents are OpenCode (`opencode acp`) and Codex through a configurable adapter (default: `pnpm dlx @agentclientprotocol/codex-acp`). Claude Code is not supported.
 
 ## Anchored code actions
 
-Select one or more lines and run `:'<,'>AcpAct` to execute an instruction immediately, or `:'<,'>AcpQueue` to save it for sequential execution. Both commands open a multiline floating editor:
+Select one or more lines and run `:'<,'>AcpAct` to execute an instruction immediately, or `:'<,'>AcpQueue` to retain it for sequential execution. Both open a multiline floating editor:
 
-- `<C-s>` submits and runs the instruction.
-- `<C-q>` submits it to the queue.
+- `<C-s>` submits and runs.
+- `<C-q>` submits to the queue.
 - `<C-a>` selects another configured agent in Normal mode.
 - `<Esc>` or `q` cancels in Normal mode.
 
-The title displays the selected agent. Immediate actions default to a new ACP session and remain in task history.
+Positions are zero-based and end-exclusive internally. Loaded buffers use moving extmarks with unobtrusive virtual text. Persisted anchors retain selected text, a hash, and nearby context. Restoration tries the original position, nearby exact matches, then the full file with context-based duplicate disambiguation. An unresolved anchor becomes `stale` and is never dispatched automatically.
 
-Ranges use 0-based, end-exclusive positions internally. Persisted anchors retain the selected text hash and nearby context. While a buffer is loaded, an extmark follows edits and adds unobtrusive end-of-line virtual text. After restart, restoration tries the original position, nearby exact matches, then full-file exact matches with context-based duplicate disambiguation. An unresolved anchor becomes `stale` and is never dispatched automatically.
-
-Operator-pending functions are available for custom mappings:
+Operator-pending functions are available without default mappings:
 
 ```lua
 vim.keymap.set("n", "<leader>aa", function()
@@ -93,76 +83,106 @@ vim.keymap.set("n", "<leader>aq", function()
 end, { expr = true, desc = "Queue code motion" })
 ```
 
-This enables workflows such as `<leader>aap` or `<leader>aq}` without imposing default mappings.
-
 ## Task queue
 
-The queue is persistent and sequential. Only one editing task runs at a time. By default it pauses after a failure, stale anchor, unresolved permission request, or completed task awaiting review. With `review_policy = "after_each"`, mark the task reviewed using `x` in the queue buffer before the next task runs.
+Only one editing task runs at a time. The persistent queue pauses after failures, stale anchors, unresolved permissions, and buffer conflicts. Review policies are:
 
-`:AcpQueueOpen` opens a normal scratch buffer showing task status, instruction, target range, agent, session, creation time, attempt count, dependency state, and errors. Buffer-local actions are:
+- `after_each`: pause after every successful task until accepted.
+- `after_queue`: run all eligible tasks, then leave their results awaiting review.
+- `never`: complete without forcing review while retaining change records.
+
+`:AcpQueueOpen` displays status, instruction, target, agent, session, time, attempts, dependencies, and errors. Its local keys are:
 
 | Key | Action |
 | --- | --- |
 | `s` / `p` | Start or resume / pause queue |
 | `c` | Cancel active task |
-| `r` | Retry selected task, preserving attempts |
-| `d` | Delete selected task with confirmation |
-| `K` / `J` | Move selected task up / down |
+| `r` / `d` | Retry / delete selected task |
+| `K` / `J` | Move task up / down |
 | `<CR>` | Jump to anchor |
 | `e` / `gA` | Edit instruction / change agent |
-| `R` | Re-anchor a task using a new line range |
-| `x` | Mark a task reviewed and continue |
+| `R` | Re-anchor a stale task |
+| `x` | Accept reviewed changes and continue |
 | `t` | Open transcript |
 
-Dependencies are stored in the task model. Tasks whose dependencies are incomplete remain `blocked`.
+Dependencies are stored in the task model; incomplete dependencies remain `blocked`.
+
+## Sessions
+
+`:AcpSessions` uses `vim.ui.select()` and filters by current/all projects, provider, and title/session ID. Rows show provider, update time, project, title, ID, availability, and provider/local source. Capability-gated `session/list` results are merged with a provider-independent local index, so cached sessions remain searchable offline or when listing is unsupported.
+
+Loading and resuming are different. `session/load` asks the provider to replay history and merges it with cached events without duplicates. `session/resume` reconnects without replay and appends future events. Each is sent only when advertised; otherwise the plugin explains the limitation and offers cached history where possible.
+
+Set `transcript_cache = false` to disable new caches. For an optional installed picker, configure `session_picker = function(entries, callback, opts) ... end` and invoke `callback(entry)` with the selection. No picker is required. Provider-side session deletion is not attempted.
+
+## Permissions
+
+Permission requests open a buffer showing agent, session, tool, operation, proposed command, working directory, affected files, and rationale. Keys are `a` allow once, `s` allow for this session, `d` deny, `c` deny and cancel the task, and `t` open transcript.
+
+Session decisions are memory-only and cleared when the session ends. Destructive or security-sensitive operations are never approved from remembered decisions. Provider-wide `allow_always` and `reject_always` options are never selected. Persisted permission history is bounded and omits commands, environments, and session approvals. Queue dispatch pauses while a permission is unresolved.
+
+## Change review
+
+At task start, Git projects record HEAD, staged/unstaged state, relevant untracked files, hashes, loaded buffers, and a worktree baseline containing pre-existing user changes. Completion compares repository state to that baseline to identify added, modified, deleted, staged/unstaged, overlapping, and buffer-divergent files. Agent-reported summaries, tests, warnings, and files are metadata only; discrepancies from actual changes are shown.
+
+Use `:AcpReview`, `:AcpReviewTask [id]`, or `:AcpReviewQueue`. Review-buffer keys are:
+
+| Key | Action |
+| --- | --- |
+| `a` / `n` | Accept / mark as needing changes |
+| `r` | Attempt a verified safe revert |
+| `o` / `d` | Open changed file / native diff |
+| `]f` / `[f` | Next / previous changed file |
+| `]h` / `[h` | Next / previous diff hunk |
+| `t` | Open transcript |
+| `R` / `f` | Rerun / create follow-up task |
+
+A Git revert reverse-applies the retained task patch only when current hashes still match task output and loaded buffers do not diverge. It restores pre-existing dirty content rather than resetting to HEAD. Later edits, changed staging state, missing/oversized patch data, or buffer conflicts cause a clear refusal. The plugin never uses `git reset --hard`. Non-Git projects restore only bounded files whose hashes and retained contents can be verified.
 
 ## Commands
 
-- `:AcpStart [agent]` starts the selected/default agent and creates a session in Neovim's current working directory.
-- `:AcpPrompt` opens a prompt input and sends text to the active session.
-- `:AcpTranscript` opens or focuses the scratch transcript.
-- `:AcpCancel` requests cancellation of the active prompt.
-- `:AcpStatus` reports connection, initialization, agent, session, and prompt state.
-- `:AcpStop` gracefully closes stdin, then force-terminates the process if it does not exit.
-- `:[range]AcpAct` captures a range and opens the anchored instruction editor.
-- `:[range]AcpQueue` captures a range for the persistent queue.
-- `:AcpQueueOpen` opens the queue buffer.
-- `:AcpQueueStart`, `:AcpQueuePause`, and `:AcpQueueResume` control dispatch.
-- `:AcpQueueClear` confirms before clearing pending tasks.
-- `:AcpTaskCancel [id]` cancels the active or specified task.
-- `:AcpTaskRetry [id]` retries the most recent eligible or specified task.
+- `:AcpStart [agent]`, `:AcpStop`, `:AcpStatus`
+- `:AcpPrompt`, `:AcpCancel`, `:AcpTranscript`
+- `:[range]AcpAct`, `:[range]AcpQueue`
+- `:AcpQueueOpen`, `:AcpQueueStart`, `:AcpQueuePause`, `:AcpQueueResume`, `:AcpQueueClear`
+- `:AcpTaskCancel [id]`, `:AcpTaskRetry [id]`
+- `:AcpSessions`, `:AcpSessionNew [agent]`, `:AcpSessionLoad`, `:AcpSessionResume`, `:AcpSessionDeleteLocal`
+- `:AcpReview`, `:AcpReviewTask [id]`, `:AcpReviewQueue`
 
 ## Persistence and safety
 
-Per-project state uses schema version `1` and is stored below:
+Schema version `1` state is stored below `stdpath("state")/acp-nvim/`:
 
 ```text
-stdpath("state")/acp-nvim/projects/<project-hash>/tasks.json
-stdpath("state")/acp-nvim/projects/<project-hash>/queues.json
+projects/<project-hash>/tasks.json
+projects/<project-hash>/queues.json
+session_index.json
+transcripts/<session-hash>.json
+permissions.json
 ```
 
-Writes use temporary files plus atomic rename. Corrupt files are moved aside with a `.corrupt-<timestamp>` suffix. Older-schema files are backed up before migration is refused. Session-scoped permission decisions and environment variables are not persisted.
-
-At execution start the task records Git HEAD, dirty status, a baseline diff hash, and the target buffer’s changedtick/modified state. If the target buffer changes while the task runs, the result is flagged as a possible conflict and requires review. The plugin never overwrites an unsaved buffer itself.
+Writes use a temporary file and atomic rename. Corrupt files are moved aside; older-schema project files are backed up before an unsupported migration is refused. Task attempts, change records, retained safe patches, review decisions, session metadata, and optional transcripts survive restart. Unsaved buffers are never overwritten automatically.
 
 ## Tests
 
-The test suite does not require OpenCode or Codex:
+The suite requires neither real agent:
 
 ```sh
 pnpm test
 ```
 
-It covers transport behavior, anchor capture/movement/restoration, persistence and corruption recovery, unsaved-buffer prompt construction, task transitions, sequential dispatch, pause/resume/failure/cancellation/retries/dependencies, deterministic queue rendering, and anchored execution through a bundled fake ACP server.
+It covers transport/framing, anchors, persistence, unsaved-buffer prompts, queues, session discovery/load/resume, transcript restoration, permissions, Git baselines, dirty-worktree preservation, authoritative changes, buffer divergence, safe/unsafe reversal, review policies, metadata discrepancies, deterministic buffers, and fake-agent integration.
 
 ## Current limitations
 
-- Text prompts only; embedded resources, images, and audio are not sent.
-- One active ACP connection at a time; tasks may create multiple sessions on that connection.
-- Session browsing/loading/resuming and persistence are not exposed yet.
-- Review currently means an explicit queue acknowledgement; full diff review and safe rollback are not implemented.
-- Re-anchoring currently accepts a replacement line range rather than an arbitrary characterwise visual selection.
-- No parallel execution, worktree execution, task graph UI, or picker integration.
-- Filesystem and terminal client capabilities are deliberately not advertised or implemented.
-- MCP server configuration is not exposed; sessions currently send an empty `mcpServers` list.
-- The transcript is a read-only scratch buffer, not a chat composer.
+- Text prompts only; no embedded resources, images, or audio.
+- One active ACP connection and one editing task per working tree.
+- Session features depend on advertised capabilities; local entries can become stale and provider-side deletion is unavailable.
+- Permission requests require a one-shot provider option; permanent provider choices are deliberately ignored.
+- Non-Git tracking is bounded to 200 files, eight directory levels, and 1 MiB per retained file; changes beyond that snapshot may not be detected or reversible.
+- Git patches above 2 MiB are unavailable for automatic revert. A changed Git index causes revert refusal.
+- Re-anchoring accepts replacement line numbers rather than arbitrary characterwise visual selection.
+- No parallel execution, worktrees, automatic commits, task graph UI, global permission rules, or bundled picker.
+- Filesystem and terminal client capabilities are deliberately not advertised.
+- MCP server configuration is not exposed; sessions send an empty `mcpServers` list.
+- The transcript is a read-only event view, not a chat composer.
