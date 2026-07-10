@@ -103,6 +103,12 @@ At the end of the task, report every commit created.
 
 Validation is part of implementation, not a final cleanup step.
 
+Verification is mandatory for every change, without exception. Do not report work as complete or create a commit until the changed behavior has been exercised and its result has been inspected. A passing unrelated test suite is not sufficient evidence.
+
+Every implementation change must include or update a regression test that would fail before the change and pass afterward. For Neovim commands, mappings, buffers, windows, persistence, or other user-facing state, also perform a smoke test of the actual user workflow. Where relevant, that smoke test must cover module reloads, existing named buffers, and state persisted by an earlier plugin version rather than testing only a clean process.
+
+Documentation-only changes must still be checked with the narrowest relevant validation, including a complete diff review and `git diff --check`.
+
 Validate after each meaningful change rather than waiting until the entire task is complete.
 
 Use the narrowest relevant check first, followed by the broader suite when appropriate.
