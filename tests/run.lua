@@ -1183,6 +1183,19 @@ local function finish_changes(Tracker, baseline)
   return record
 end
 
+test("change tracking supports Git repositories without an initial commit", function()
+  local directory = vim.fn.tempname(); vim.fn.mkdir(directory, "p")
+  local initialized = vim.system({ "git", "-C", directory, "init", "-q" }, { text = true }):wait()
+  equal(initialized.code, 0, initialized.stderr)
+  vim.fn.writefile({ "before" }, directory .. "/target.txt")
+  local Tracker, baseline = capture_changes(directory, { directory .. "/target.txt" })
+  equal(baseline.kind, "filesystem"); equal(baseline.git_unborn, true)
+  vim.fn.writefile({ "after" }, directory .. "/target.txt")
+  local record = finish_changes(Tracker, baseline)
+  equal(record.kind, "filesystem"); equal(record.files, { { path = "target.txt", status = "M" } })
+  vim.fn.delete(directory, "rf")
+end)
+
 test("Git change tracking detects files and safely reverses its task patch", function()
   local directory = git_fixture()
   local Tracker, baseline = capture_changes(directory, { directory .. "/target.txt" })

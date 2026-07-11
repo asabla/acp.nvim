@@ -186,7 +186,7 @@ Session decisions are memory-only and cleared when the session ends. Destructive
 
 ## Change review
 
-At task start, Git projects record HEAD, staged/unstaged state, relevant untracked files, hashes, loaded buffers, and a worktree baseline containing pre-existing user changes. Completion compares repository state to that baseline to identify added, modified, deleted, staged/unstaged, overlapping, and buffer-divergent files. Agent-reported summaries, tests, warnings, and files are metadata only; discrepancies from actual changes are shown.
+At task start, Git projects record HEAD, staged/unstaged state, relevant untracked files, hashes, loaded buffers, and a worktree baseline containing pre-existing user changes. Git repositories without an initial commit use the bounded filesystem baseline until `HEAD` exists. Completion compares repository state to that baseline to identify added, modified, deleted, staged/unstaged, overlapping, and buffer-divergent files. Agent-reported summaries, tests, warnings, and files are metadata only; discrepancies from actual changes are shown.
 
 Use `:AcpReview`, `:AcpReviewTask [id]`, or `:AcpReviewQueue`. Review-buffer keys are:
 
