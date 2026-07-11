@@ -68,7 +68,9 @@ function M.render()
     local record, reported = task.result.change_record, task.result.reported or {}
     M.line_to_task[#lines + 1] = task
     lines[#lines + 1] = ("[%s] %s"):format(task.status, short(task.instruction, 90))
-    lines[#lines + 1] = ("  task: %s · agent: %s · session: %s · attempt: %d"):format(task.id, task.provider, task.session_id or "none", #(task.attempts or {}))
+    lines[#lines + 1] = ("  task: %s · agent: %s · model: %s · session: %s · attempt: %d"):format(
+      task.id, task.provider, task.model or "default", task.session_id or "none", #(task.attempts or {})
+    )
     lines[#lines + 1] = ("  baseline: %s · review: %s"):format(record.head or "filesystem", task.review and task.review.decision or "pending")
     if reported.summary then lines[#lines + 1] = "  agent summary: " .. short(reported.summary, 120) end
     if #(reported.tests or {}) > 0 then lines[#lines + 1] = "  tests: " .. short(table.concat(reported.tests, "; "), 120) end

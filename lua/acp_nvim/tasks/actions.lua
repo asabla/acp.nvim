@@ -24,9 +24,10 @@ function M.start(app, notify)
   input_ui.open({
     title = ("ACP harness instruction · %d context%s"):format(#controller.contexts, #controller.contexts == 1 and "" or "s"),
     agent = app.config.default_agent, agents = agents.names(app.config),
-    on_submit = function(instruction, _, provider)
+    on_model = function(provider, callback) app.select_model(provider, controller.root, callback) end,
+    on_submit = function(instruction, _, provider, model)
       local policy = app.config.queue.session_policy
-      local task, err = controller:create_harness({ instruction = instruction, provider = provider, session_policy = policy })
+      local task, err = controller:create_harness({ instruction = instruction, provider = provider, model = model, session_policy = policy })
       result(notify, task, err, task and ("harness started with %d context selections"):format(#task.anchors) or nil)
     end,
   })

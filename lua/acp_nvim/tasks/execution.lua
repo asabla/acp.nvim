@@ -45,7 +45,7 @@ function M.run(app, task, done)
     local transcript_start = #app.state.transcript.entries
     app.ensure_connection(task.provider, function(connection_error)
       if connection_error then finish(connection_error); return end
-      local function send()
+      local function send_prompt()
         local session = app.state.sessions and app.state.sessions:active()
         task.session_id = session and session.id or nil
         local request, prompt_error = app.state.sessions:prompt(prompt, function(err, result)
@@ -83,6 +83,14 @@ function M.run(app, task, done)
           end)
         end)
         if not request then finish(prompt_error) end
+      end
+      local function send()
+        if not task.model then send_prompt(); return end
+        local request, model_error = app.state.sessions:set_model(task.model, function(err)
+          if err then finish(("cannot select model %q: %s"):format(task.model, err)); return end
+          send_prompt()
+        end)
+        if not request then finish(("cannot select model %q: %s"):format(task.model, model_error)) end
       end
       local current = app.state.sessions and app.state.sessions:active()
       if task.session_policy == "current" and current and current.status == "ready" then send()

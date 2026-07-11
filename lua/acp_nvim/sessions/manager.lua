@@ -157,8 +157,9 @@ function Manager:load(session_id, cwd, callback)
     local cached = self.index:cached_transcript(self.provider, session_id)
     if type(cached) == "table" then self.transcript:restore(cached) end
   end
-  local id, err = self.connection:request(methods.session_load, { sessionId = session_id, cwd = cwd, mcpServers = {} }, function(rpc_error)
+  local id, err = self.connection:request(methods.session_load, { sessionId = session_id, cwd = cwd, mcpServers = {} }, function(rpc_error, result)
     if rpc_error then session.status = "error"; if callback then callback(rpc_error.message) end; return end
+    if type(result) == "table" and result.configOptions ~= nil then session.config_options = config_options(result.configOptions) end
     session.status = "ready"
     self:_index(session, { last_opened_at = now(), availability = "provider", status = "ready" })
     self:_cache(session_id)
@@ -172,8 +173,9 @@ function Manager:resume(session_id, cwd, callback)
     return nil, "agent does not advertise session/resume; use session/load when supported, or open the cached transcript"
   end
   local session = self:_activate(session_id, cwd, "resuming")
-  local id, err = self.connection:request(methods.session_resume, { sessionId = session_id, cwd = cwd, mcpServers = {} }, function(rpc_error)
+  local id, err = self.connection:request(methods.session_resume, { sessionId = session_id, cwd = cwd, mcpServers = {} }, function(rpc_error, result)
     if rpc_error then session.status = "error"; if callback then callback(rpc_error.message) end; return end
+    if type(result) == "table" and result.configOptions ~= nil then session.config_options = config_options(result.configOptions) end
     session.status = "ready"
     self:_index(session, { last_opened_at = now(), availability = "provider", status = "ready" })
     if callback then callback(nil, session) end

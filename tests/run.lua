@@ -148,6 +148,31 @@ test("instruction mode toggles to context and accepts an empty write", function(
   equal(vim.api.nvim_buf_is_valid(buf), false)
 end)
 
+test("instruction input selects an agent-provided model for one run", function()
+  local Input = require("acp_nvim.ui.input")
+  local submitted
+  local buf = Input.open({
+    title = "Test model", agent = "fake", agents = { "fake" },
+    on_model = function(agent, callback)
+      equal(agent, "fake")
+      callback(nil, { value = "fake-deep", name = "Fake Deep" })
+    end,
+    on_submit = function(instruction, action, agent, model)
+      submitted = { instruction = instruction, action = action, agent = agent, model = model }
+    end,
+  })
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "Use the selected model" })
+  vim.cmd("stopinsert")
+  vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<C-m>", true, false, true), "x", false)
+  wait_for(function() return Input.active and Input.active.model ~= nil end, "model picker did not update the instruction")
+  equal(Input.active.model, { value = "fake-deep", name = "Fake Deep" })
+  vim.cmd("wq")
+  wait_for(function() return submitted ~= nil end)
+  equal(submitted, {
+    instruction = "Use the selected model", action = "run", agent = "fake", model = "fake-deep",
+  })
+end)
+
 local function fixture_buffer(lines)
   local path = vim.fn.tempname() .. ".lua"
   vim.fn.writefile(lines, path)
@@ -719,14 +744,19 @@ test("controller creates exactly one harness task from all contexts", function()
   })
   controller:add_context(assert(Anchor.capture(first_buf, 1, 0, 1, 12)), { instruction = "Change the first" })
   controller:add_context(assert(Anchor.capture(second_buf, 1, 0, 1, 13)), { instruction = "Change the second" })
-  local task = assert(controller:create_harness({ instruction = "Update both together", provider = "fake" }))
+  local task = assert(controller:create_harness({ instruction = "Update both together", provider = "fake", model = "fake-deep" }))
   equal(#executions, 1); equal(executions[1].id, task.id); equal(#task.anchors, 2)
-  equal(task.instruction, "Update both together"); equal(task.status, "completed")
+  equal(task.instruction, "Update both together"); equal(task.model, "fake-deep"); equal(task.status, "completed")
   equal(#controller.contexts, 0)
   equal(task.metadata.context_instructions, { "Change the first", "Change the second" })
   local prompt = assert(require("acp_nvim.tasks.prompt").build(task))
   truthy(prompt:find("### Instruction for this context\nChange the first", 1, true))
   truthy(prompt:find("### Instruction for this context\nChange the second", 1, true))
+  local restored = Controller.new({
+    root = vim.fs.dirname(first_path), store = Persistence.new({ base_dir = state_dir }),
+    queue_config = { review_policy = "never", session_policy = "new" }, execute = function() end,
+  })
+  equal(assert(restored.queue:get(task.id)).model, "fake-deep")
   cleanup_buffer(first_buf, first_path); cleanup_buffer(second_buf, second_path); vim.fn.delete(state_dir, "rf")
 end)
 
@@ -922,7 +952,7 @@ test("context UI shows the latest failed run and its error", function()
   local view = QueueUi.open(controller, {})
   local rendered = table.concat(vim.api.nvim_buf_get_lines(view, 0, -1, false), "\n")
   truthy(rendered:find("selected: 1 · harness: failed", 1, true))
-  truthy(rendered:find("Last run: [failed] Change it · agent: fake · session: not started", 1, true))
+  truthy(rendered:find("Last run: [failed] Change it · agent: fake · model: default · session: not started", 1, true))
   truthy(rendered:find("error: cannot capture project baseline", 1, true))
   local groups = {}
   for _, mark in ipairs(vim.api.nvim_buf_get_extmarks(view, QueueUi.namespace, 0, -1, { details = true })) do
@@ -1047,10 +1077,12 @@ test("session list load and resume follow negotiated capabilities", function()
   truthy(manager:load("listed-session", root, function(err, session) equal(err, nil); loaded = session end))
   wait_for(function() return loaded ~= nil end)
   equal(#transcript:events_for("listed-session"), 2)
+  equal(#assert(manager:model_options()), 2)
   local resumed
   truthy(manager:resume("listed-session", root, function(err, session) equal(err, nil); resumed = session end))
   wait_for(function() return resumed ~= nil end)
   equal(#transcript:events_for("listed-session"), 2)
+  equal(#assert(manager:model_options()), 2)
   connection:stop(100); wait_for(function() return connection.process_state == "stopped" end)
   vim.fn.delete(state_dir, "rf")
 end)
@@ -1080,6 +1112,33 @@ test("sessions discover and set the agent-provided model config option", functio
   truthy(connection:stop(100)); wait_for(function() return connection.process_state == "stopped" end)
 end)
 
+test("model picker uses the active session's advertised models", function()
+  local acp = require("acp_nvim")
+  local Manager = require("acp_nvim.sessions.manager")
+  local connection = new_connection()
+  local initialized = false
+  truthy(connection:start(function(err) equal(err, nil); initialized = true end))
+  wait_for(function() return initialized end)
+  acp.state.connection = connection
+  acp.state.sessions = Manager.new(connection, acp.state.transcript)
+  local created
+  truthy(acp.state.sessions:create(root, function(err, session) equal(err, nil); created = session end))
+  wait_for(function() return created ~= nil end)
+  local original_select = vim.ui.select
+  vim.ui.select = function(items, opts, callback)
+    equal(opts.prompt, "ACP model")
+    equal(#items, 2)
+    callback(items[2])
+  end
+  local selected
+  acp.select_model("fake", root, function(err, model) equal(err, nil); selected = model end)
+  wait_for(function() return selected ~= nil end)
+  equal(selected, { value = "fake-deep", name = "Fake Deep" })
+  vim.ui.select = original_select
+  truthy(connection:stop(100)); wait_for(function() return connection.process_state == "stopped" end)
+  acp.state.connection, acp.state.sessions = nil, nil
+end)
+
 test("anchored task executes through a fake ACP session", function()
   local acp = require("acp_nvim")
   local Anchor = require("acp_nvim.tasks.anchor")
@@ -1096,12 +1155,13 @@ test("anchored task executes through a fake ACP session", function()
   local bufnr, path = fixture_buffer({ "local target = true", "return target" })
   local task = Model.new({
     project_root = vim.fs.dirname(path), anchor = assert(Anchor.capture(bufnr, 0, 0, 0, 19)),
-    instruction = "Rename the target clearly", provider = "fake", metadata = {},
+    instruction = "Rename the target clearly", provider = "fake", model = "fake-deep", metadata = {},
   })
   local completed, execution_error, result = false
   acp.execute_task(task, function(err, value) execution_error, result, completed = err, value, true end)
   wait_for(function() return completed end, "task execution did not complete")
   equal(execution_error, nil); equal(result.prompt_result.stopReason, "end_turn")
+  equal(result.prompt_result.model, "fake-deep")
   equal(task.session_id, "fake-session-1")
   truthy(connection:stop(100)); wait_for(function() return connection.process_state == "stopped" end)
   acp.state.connection, acp.state.sessions = nil, nil

@@ -109,7 +109,9 @@ Supported agents are OpenCode (`opencode acp`) and Codex through a configurable 
 - `run`: execute the instruction now, using the selected range as the primary target and previously collected ranges as supporting context.
 - `context`: retain the selected range and its optional instruction for a later shared run without starting an agent. The instruction editor may be left empty when the range is supporting context only.
 
-The current mode is displayed in the window title. `<C-s>`, `:w`, and `:wq` submit the selected mode; `<C-a>` changes agent in Normal mode; `<Esc>` or `q` cancels without running or retaining the selection.
+The current mode, agent, and model are displayed in the window title. `<C-s>`, `:w`, and `:wq` submit the selected mode; `<C-a>` changes agent and `<C-m>` selects a model in Normal mode; `<Esc>` or `q` cancels without running or retaining the selection.
+
+Model selection is session-aware and provider-independent. Pressing `<C-m>` starts or reuses a session for the selected agent, then displays the models that agent advertises through ACP session config options. The chosen model is stored on that one task and reapplied immediately before its prompt, including after persistence or retry. Changing the agent clears the pending model selection. If the agent does not advertise a selectable model, the picker reports that limitation and the run continues to use the agent's default unless cancelled.
 
 `:'<,'>AcpContext` and `:'<,'>AcpQueue` remain context-only compatibility commands, but new configurations normally need only an `act` mapping.
 
@@ -129,7 +131,7 @@ Use the harness when one instruction needs multiple ranges. The context set is k
 
 1. Navigate relevant files, select each range, invoke `:AcpAct`, toggle to `context` with `m`, and submit. The compatibility `:AcpContext` command remains available.
 2. Inspect the complete set with `:AcpContextOpen`.
-3. Run `:AcpRun` and enter one shared instruction plus the agent.
+3. Run `:AcpRun`, enter one shared instruction, choose the agent with `<C-a>`, and optionally choose its model with `<C-m>`.
 4. The plugin builds one prompt containing every current range and sends one ACP prompt in one session.
 5. Review the resulting task normally. The context set remains available for another iteration until explicitly cleared.
 
@@ -250,7 +252,7 @@ The suite requires neither real agent:
 pnpm test
 ```
 
-It covers transport/framing, anchors, persistent context sets, multi-file prompt aggregation, unsaved buffers, legacy queue migration, single-run enforcement, session discovery/load/resume, transcript restoration, permissions, Git baselines, dirty-worktree preservation, authoritative changes, buffer divergence, safe/unsafe reversal, review policies, deterministic buffers, and fake-agent integration.
+It covers transport/framing, anchors, persistent context sets, multi-file prompt aggregation, unsaved buffers, legacy queue migration, single-run enforcement, session discovery/load/resume, model discovery and per-run selection, transcript restoration, permissions, Git baselines, dirty-worktree preservation, authoritative changes, buffer divergence, safe/unsafe reversal, review policies, deterministic buffers, and fake-agent integration.
 
 ## Current limitations
 

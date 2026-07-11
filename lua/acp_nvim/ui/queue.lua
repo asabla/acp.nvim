@@ -99,11 +99,12 @@ function M.render()
   if #contexts == 0 then lines[#lines + 1] = "No context selected. Use :AcpAct for an instructed range or :AcpContext to collect shared context." end
   if visible_task then
     lines[#lines + 1] = ""
-    lines[#lines + 1] = ("%s: [%s] %s · agent: %s · session: %s"):format(
+    lines[#lines + 1] = ("%s: [%s] %s · agent: %s · model: %s · session: %s"):format(
       active and "Active run" or "Last run",
       visible_task.status,
       short(visible_task.instruction, 80),
       visible_task.provider,
+      visible_task.model or "default",
       visible_task.session_id or (active and "starting" or "not started")
     )
     if visible_task.last_error then lines[#lines + 1] = "    error: " .. short(visible_task.last_error, 140) end

@@ -16,7 +16,9 @@ local function title(active)
   if active.win and vim.api.nvim_win_is_valid(active.win) then
     local heading = active.opts.title or "ACP instruction"
     vim.api.nvim_win_set_config(active.win, {
-      title = (" %s · mode: %s · agent: %s "):format(heading, active.action, active.agent),
+      title = (" %s · mode: %s · agent: %s · model: %s "):format(
+        heading, active.action, active.agent, active.model and active.model.name or "default"
+      ),
       title_pos = "center",
     })
   end
@@ -39,17 +41,17 @@ local function submit(action, scheduled)
     vim.notify("acp.nvim: instruction must not be empty", vim.log.levels.ERROR)
     return nil, "instruction must not be empty"
   end
-  local callback, agent = active.opts.on_submit, active.agent
+  local callback, agent, model = active.opts.on_submit, active.agent, active.model and active.model.value or nil
   if scheduled then
     M.active = nil
     vim.bo[active.buf].modified = false
     vim.schedule(function()
       close_active(active, false)
-      callback(instruction, action, agent)
+      callback(instruction, action, agent, model)
     end)
   else
     close_active(active, false)
-    callback(instruction, action, agent)
+    callback(instruction, action, agent, model)
   end
   return true
 end
@@ -70,9 +72,10 @@ function M.open(opts)
     row = math.floor((vim.o.lines - height) / 2) - 1,
     col = math.floor((vim.o.columns - width) / 2),
     title = " ACP instruction ", title_pos = "center",
-    footer = #actions > 1 and " m mode · <C-s>/:w submit " or " <C-s>/:w submit ", footer_pos = "center",
+    footer = #actions > 1 and " m mode · <C-a> agent · <C-m> model · <C-s>/:w submit "
+      or " <C-a> agent · <C-m> model · <C-s>/:w submit ", footer_pos = "center",
   })
-  M.active = { buf = buf, win = win, agent = opts.agent, action = opts.action or actions[1], actions = actions, opts = opts }
+  M.active = { buf = buf, win = win, agent = opts.agent, model = nil, action = opts.action or actions[1], actions = actions, opts = opts }
   title(M.active)
   vim.api.nvim_create_autocmd("BufWriteCmd", {
     buffer = buf,
@@ -87,9 +90,18 @@ function M.open(opts)
   if #actions > 1 then vim.keymap.set("n", "m", toggle_action, { buffer = buf, desc = "Toggle ACP action mode" }) end
   vim.keymap.set("n", "<C-a>", function()
     vim.ui.select(opts.agents, { prompt = "ACP agent", default = M.active.agent }, function(choice)
-      if choice and M.active then M.active.agent = choice; title(M.active) end
+      if choice and M.active then M.active.agent, M.active.model = choice, nil; title(M.active) end
     end)
   end, { buffer = buf, desc = "Choose ACP agent" })
+  vim.keymap.set("n", "<C-m>", function()
+    local active = M.active
+    if not active or not active.opts.on_model then return end
+    active.opts.on_model(active.agent, function(err, model)
+      if not M.active or M.active ~= active then return end
+      if err then vim.notify("acp.nvim: " .. err, vim.log.levels.ERROR); return end
+      if model then active.model = model; title(active) end
+    end)
+  end, { buffer = buf, desc = "Choose ACP model" })
   vim.keymap.set("n", "<Esc>", function() close(true) end, { buffer = buf, desc = "Cancel ACP instruction" })
   vim.keymap.set("n", "q", function() close(true) end, { buffer = buf, desc = "Cancel ACP instruction" })
   vim.cmd("startinsert")

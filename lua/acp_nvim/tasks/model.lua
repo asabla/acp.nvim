@@ -7,6 +7,7 @@ local M = {}
 ---@field anchors AcpAnchor[]
 ---@field instruction string
 ---@field provider string
+---@field model string|nil
 ---@field status "draft"|"queued"|"blocked"|"running"|"waiting_permission"|"needs_review"|"completed"|"failed"|"cancelled"|"stale"
 ---@field session_policy "new"|"current"|"named"
 ---@field session_id string|nil
@@ -56,6 +57,7 @@ function M.new(opts)
     anchors = opts.anchors or (opts.anchor and { opts.anchor } or {}),
     instruction = assert(opts.instruction),
     provider = assert(opts.provider),
+    model = opts.model,
     status = opts.status or "draft",
     session_policy = opts.session_policy or "new",
     session_id = opts.session_id,

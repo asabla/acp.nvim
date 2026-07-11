@@ -247,6 +247,7 @@ function Controller:create(opts)
     anchors = opts.anchors,
     instruction = assert(opts.instruction),
     provider = assert(opts.provider),
+    model = opts.model,
     session_policy = opts.session_policy or "new",
     dependencies = opts.dependencies or {},
     metadata = opts.metadata,
@@ -339,6 +340,7 @@ function Controller:create_harness(opts)
   local task = Model.new({
     project_root = self.root, anchor = anchors[1], anchors = anchors,
     instruction = assert(opts.instruction), provider = assert(opts.provider),
+    model = opts.model,
     session_policy = opts.session_policy or "new",
     metadata = { context_instructions = context_instructions },
   })
@@ -383,6 +385,7 @@ function Controller:update(id, values)
     task.instruction = values.instruction
   end
   if values.provider ~= nil then task.provider = values.provider end
+  if values.model ~= nil then task.model = values.model end
   self:_changed()
   return task
 end

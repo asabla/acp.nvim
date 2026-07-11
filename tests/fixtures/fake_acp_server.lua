@@ -56,9 +56,9 @@ for line in io.lines() do
       send({ jsonrpc = "2.0", method = "session/update", params = {
         sessionId = loaded, update = { sessionUpdate = "agent_message_chunk", messageId = "load-agent", content = { type = "text", text = "cached answer" } },
       } })
-      response(message.id, nil)
+      response(message.id, { configOptions = config_options() })
     elseif message.method == "session/resume" then
-      response(message.id, {})
+      response(message.id, { configOptions = config_options() })
     elseif message.method == "session/prompt" then
       local text = message.params.prompt[1].text
       send({ jsonrpc = "2.0", method = "session/update", params = {

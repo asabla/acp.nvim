@@ -163,6 +163,36 @@ function M.ensure_connection(agent_name, callback)
   else start() end
 end
 
+function M.select_model(agent_name, project_root, callback)
+  M.ensure_connection(agent_name, function(connection_error)
+    if connection_error then callback(connection_error); return end
+    local function select_option()
+      local options, options_error = M.state.sessions:model_options()
+      if not options then callback(options_error); return end
+      vim.ui.select(options, {
+        prompt = "ACP model",
+        format_item = function(option)
+          return ("%s%s%s"):format(
+            option.name,
+            option.current and " (current)" or "",
+            option.description and " — " .. option.description or ""
+          )
+        end,
+      }, function(choice)
+        if choice then callback(nil, { value = choice.value, name = choice.name }) end
+      end)
+    end
+    local current = M.state.sessions:active()
+    if current and current.status == "ready" and vim.fs.normalize(current.cwd) == vim.fs.normalize(project_root) then
+      select_option(); return
+    end
+    M.state.sessions:create(project_root, function(session_error)
+      if session_error then callback(session_error); return end
+      select_option()
+    end)
+  end)
+end
+
 local function controller_root()
   local path = vim.api.nvim_buf_get_name(0)
   return Persistence.project_root(path ~= "" and path or vim.fn.getcwd())
@@ -212,8 +242,9 @@ local function open_anchor_input(anchor)
     actions = { "run", "context" },
     agent = M.config.default_agent,
     agents = names,
+    on_model = function(provider, callback) M.select_model(provider, controller.root, callback) end,
     on_cancel = function() Anchor.detach(anchor) end,
-    on_submit = function(instruction, action, provider)
+    on_submit = function(instruction, action, provider, model)
       if action == "context" then
         local restored, restore_error = Anchor.restore(anchor, { label = " ACP context" })
         if not restored then notify(restore_error, vim.log.levels.ERROR); Anchor.detach(anchor); return end
@@ -232,6 +263,7 @@ local function open_anchor_input(anchor)
       end
       local task, create_error = controller:create({
         anchor = anchor, anchors = task_anchors, instruction = instruction, provider = provider,
+        model = model,
         session_policy = M.config.immediate_session_policy, immediate = true,
         metadata = { primary_context = true, context_instructions = context_instructions },
       })
@@ -342,7 +374,7 @@ local function review_actions(manager)
         local anchors = vim.deepcopy(task.anchors or (task.anchor and { task.anchor }) or {})
         if #anchors == 0 then notify("cannot create follow-up: task has no code context", vim.log.levels.ERROR); return end
         local created, err = M.tasks(anchors[1].path):create({
-          anchor = anchors[1], anchors = anchors, instruction = instruction, provider = task.provider,
+          anchor = anchors[1], anchors = anchors, instruction = instruction, provider = task.provider, model = task.model,
           session_policy = task.session_policy, immediate = true,
         })
         if not created then notify(err, vim.log.levels.ERROR) else notify("follow-up harness started") end
