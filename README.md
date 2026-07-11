@@ -157,6 +157,8 @@ Source-buffer annotations follow their owner rather than accumulating per run. A
 
 `:AcpContextOpen` (`:AcpQueueOpen` compatibility alias) displays every selected range and the single active run:
 
+The header reports the latest unresolved run status instead of reverting failed runs to `idle`. A failed run includes its error below the context list. All execution failures—including errors before an ACP session starts—also produce an error notification and an `[error] Task failed: ...` transcript entry, available with `t` or `:AcpTranscript`.
+
 | Key | Action |
 | --- | --- |
 | `s` | Enter one instruction and run with all contexts |

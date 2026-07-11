@@ -349,6 +349,30 @@ test("prompt transform can replace the final generated prompt", function()
   cleanup_buffer(bufnr, path)
 end)
 
+test("execution failures notify and populate the transcript before session creation", function()
+  local Anchor = require("acp_nvim.tasks.anchor")
+  local Execution = require("acp_nvim.tasks.execution")
+  local Model = require("acp_nvim.tasks.model")
+  local Transcript = require("acp_nvim.sessions.transcript")
+  local bufnr, path = fixture_buffer({ "return true" })
+  local task = Model.new({
+    project_root = vim.fs.dirname(path), anchor = assert(Anchor.capture(bufnr, 0, 0, 0, 11)),
+    instruction = "Change it", provider = "fake",
+  })
+  local notified, completed_error
+  local app = {
+    config = { prompt = { transform = function() error("broken transform") end } },
+    state = { transcript = Transcript.new() },
+    notify = function(message, level) notified = { message = message, level = level } end,
+  }
+  Execution.run(app, task, function(err) completed_error = err end)
+  truthy(completed_error:match("prompt.transform failed"))
+  truthy(notified.message:match("Task failed: prompt.transform failed")); equal(notified.level, vim.log.levels.ERROR)
+  equal(#app.state.transcript.entries, 1); equal(app.state.transcript.entries[1].kind, "error")
+  truthy(app.state.transcript.entries[1].text:match("Task failed: prompt.transform failed"))
+  cleanup_buffer(bufnr, path)
+end)
+
 test("session index falls back locally and deduplicates provider results", function()
   local Index = require("acp_nvim.sessions.index")
   local Persistence = require("acp_nvim.persistence")
@@ -876,6 +900,37 @@ test("context UI renders line-preserving code boxes for selected ranges", functi
   equal(rendered:match("first selected second selected", 1, true), nil)
   for _, win in ipairs(vim.fn.win_findbuf(buf)) do vim.api.nvim_win_close(win, true) end
   if vim.api.nvim_buf_is_valid(buf) then vim.api.nvim_buf_delete(buf, { force = true }) end
+  QueueUi.buffer, QueueUi.window = nil, nil
+  cleanup_buffer(bufnr, path); vim.fn.delete(state_dir, "rf")
+end)
+
+test("context UI shows the latest failed run and its error", function()
+  local Anchor = require("acp_nvim.tasks.anchor")
+  local Controller = require("acp_nvim.tasks.controller")
+  local Persistence = require("acp_nvim.persistence")
+  local QueueUi = require("acp_nvim.ui.queue")
+  local state_dir = vim.fn.tempname()
+  local bufnr, path = fixture_buffer({ "target" })
+  local controller = Controller.new({
+    root = vim.fs.dirname(path), store = Persistence.new({ base_dir = state_dir }),
+    queue_config = { failure_policy = "pause", review_policy = "after_each" },
+    execute = function(_, done) done("cannot capture project baseline") end,
+  })
+  controller:add_context(assert(Anchor.capture(bufnr, 0, 0, 0, 6, { label = " ACP context" })))
+  local task = assert(controller:create_harness({ instruction = "Change it", provider = "fake" }))
+  equal(task.status, "failed")
+  local view = QueueUi.open(controller, {})
+  local rendered = table.concat(vim.api.nvim_buf_get_lines(view, 0, -1, false), "\n")
+  truthy(rendered:find("selected: 1 · harness: failed", 1, true))
+  truthy(rendered:find("Last run: [failed] Change it · agent: fake · session: not started", 1, true))
+  truthy(rendered:find("error: cannot capture project baseline", 1, true))
+  local groups = {}
+  for _, mark in ipairs(vim.api.nvim_buf_get_extmarks(view, QueueUi.namespace, 0, -1, { details = true })) do
+    groups[mark[4].hl_group] = true
+  end
+  truthy(groups.AcpError)
+  for _, win in ipairs(vim.fn.win_findbuf(view)) do vim.api.nvim_win_close(win, true) end
+  if vim.api.nvim_buf_is_valid(view) then vim.api.nvim_buf_delete(view, { force = true }) end
   QueueUi.buffer, QueueUi.window = nil, nil
   cleanup_buffer(bufnr, path); vim.fn.delete(state_dir, "rf")
 end)

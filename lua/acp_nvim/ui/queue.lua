@@ -54,9 +54,12 @@ function M.render()
   if not M.buffer or not vim.api.nvim_buf_is_valid(M.buffer) or not M.controller then return end
   local queue, contexts = M.controller.queue, M.controller.contexts
   local active = queue.active_task_id and queue:get(queue.active_task_id) or nil
+  local tasks = queue:list()
+  local latest = tasks[#tasks]
+  local visible_task = active or (latest and latest.status ~= "completed" and latest)
   local lines = {
     "ACP Harness Context",
-    ("selected: %d · harness: %s"):format(#contexts, active and active.status or "idle"),
+    ("selected: %d · harness: %s"):format(#contexts, visible_task and visible_task.status or "idle"),
     "",
     "s run one shared instruction with all contexts · c cancel run · d remove · K/J reorder · <CR> jump · R re-anchor · C clear · t transcript",
     "",
@@ -94,9 +97,16 @@ function M.render()
     lines[#lines + 1] = ""
   end
   if #contexts == 0 then lines[#lines + 1] = "No context selected. Use :AcpAct for an instructed range or :AcpContext to collect shared context." end
-  if active then
+  if visible_task then
     lines[#lines + 1] = ""
-    lines[#lines + 1] = ("Active run: [%s] %s · agent: %s · session: %s"):format(active.status, short(active.instruction, 80), active.provider, active.session_id or "starting")
+    lines[#lines + 1] = ("%s: [%s] %s · agent: %s · session: %s"):format(
+      active and "Active run" or "Last run",
+      visible_task.status,
+      short(visible_task.instruction, 80),
+      visible_task.provider,
+      visible_task.session_id or (active and "starting" or "not started")
+    )
+    if visible_task.last_error then lines[#lines + 1] = "    error: " .. short(visible_task.last_error, 140) end
   end
   vim.bo[M.buffer].modifiable = true
   vim.api.nvim_buf_set_lines(M.buffer, 0, -1, false, lines)
@@ -118,7 +128,10 @@ function M.render()
     elseif line:match("^    instruction:") then Highlights.line(M.buffer, M.namespace, row, "AcpSection")
     elseif line:match("^      ") then Highlights.line(M.buffer, M.namespace, row, "AcpInstruction")
     elseif line:match("^    error:") then Highlights.line(M.buffer, M.namespace, row, "AcpError")
-    elseif line:match("^Active run:") then Highlights.line(M.buffer, M.namespace, row, "AcpPending") end
+    elseif line:match("^Active run:") then Highlights.line(M.buffer, M.namespace, row, "AcpPending")
+    elseif line:match("^Last run: %[failed%]") or line:match("^Last run: %[stale%]") then
+      Highlights.line(M.buffer, M.namespace, row, "AcpError")
+    elseif line:match("^Last run:") then Highlights.line(M.buffer, M.namespace, row, "AcpPending") end
   end
 end
 

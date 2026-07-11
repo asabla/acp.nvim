@@ -21,19 +21,30 @@ local function buffer_baselines(task)
 end
 
 function M.run(app, task, done)
+  local finished = false
+  local function finish(err, result)
+    if finished then return end
+    finished = true
+    if err then
+      local message = "Task failed: " .. tostring(err)
+      app.state.transcript:add("error", { text = message, session_id = task.session_id })
+      app.notify(message, vim.log.levels.ERROR)
+    end
+    done(err, result)
+  end
   local prompt, prompt_meta = Prompt.build(task, app.config.prompt)
-  if not prompt then done(prompt_meta); return end
+  if not prompt then finish(prompt_meta); return end
   local target_buffer_baselines = buffer_baselines(task)
   local relevant_paths, seen_paths = {}, {}
   for _, anchor in ipairs(task.anchors or (task.anchor and { task.anchor }) or {}) do
     if not seen_paths[anchor.path] then seen_paths[anchor.path] = true; relevant_paths[#relevant_paths + 1] = anchor.path end
   end
   ChangeTracker.capture(task.project_root, relevant_paths, function(change_baseline)
-    if change_baseline.kind == "error" then done(change_baseline.error); return end
+    if change_baseline.kind == "error" then finish(change_baseline.error); return end
     task.base_git_head = change_baseline.head
     local transcript_start = #app.state.transcript.entries
     app.ensure_connection(task.provider, function(connection_error)
-      if connection_error then done(connection_error); return end
+      if connection_error then finish(connection_error); return end
       local function send()
         local session = app.state.sessions and app.state.sessions:active()
         task.session_id = session and session.id or nil
@@ -68,16 +79,16 @@ function M.run(app, task, done)
             if task_result.possible_buffer_conflict then
               app.state.transcript:add("warning", { text = "A loaded buffer diverged during task execution; review before accepting", session_id = task.session_id })
             end
-            done(err, task_result)
+            finish(err, task_result)
           end)
         end)
-        if not request then done(prompt_error) end
+        if not request then finish(prompt_error) end
       end
       local current = app.state.sessions and app.state.sessions:active()
       if task.session_policy == "current" and current and current.status == "ready" then send()
       else
         app.state.sessions:create(task.project_root, function(session_error, session)
-          if session_error then done(session_error); return end
+          if session_error then finish(session_error); return end
           task.session_id = session.id
           send()
         end)
