@@ -153,6 +153,8 @@ prompt = {
 
 Context and review buffers use semantic highlight groups linked to the active colorscheme: `AcpTitle`, `AcpHelp`, `AcpMetadata`, `AcpSection`, `AcpReady`, `AcpPending`, `AcpError`, `AcpInstruction`, `AcpLineNumber`, `AcpAdded`, `AcpChanged`, and `AcpDeleted`. Override any group after colorscheme setup with `vim.api.nvim_set_hl()`.
 
+Source-buffer annotations follow their owner rather than accumulating per run. A stored range shows one `ACP context` marker until it is removed or the context set is cleared. A standalone action advances from `ACP selection` to `ACP running` and `ACP needs review`, then disappears after the review is settled. Acting on a range already stored as context reuses its existing marker.
+
 `:AcpContextOpen` (`:AcpQueueOpen` compatibility alias) displays every selected range and the single active run:
 
 | Key | Action |

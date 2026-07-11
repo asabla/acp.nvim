@@ -94,6 +94,15 @@ local function put_extmark(anchor, bufnr, label)
   anchor.buffer_changedtick = vim.api.nvim_buf_get_changedtick(bufnr)
 end
 
+function M.set_label(anchor, label)
+  local current = M.current(anchor)
+  if not current.bufnr or not anchor.extmark_id then return nil, "anchor is not attached to a loaded buffer" end
+  anchor.start_line, anchor.start_col = current.start_line, current.start_col
+  anchor.end_line, anchor.end_col = current.end_line, current.end_col
+  put_extmark(anchor, current.bufnr, label)
+  return true
+end
+
 --- Capture a 0-based, end-exclusive buffer range.
 function M.capture(bufnr, start_line, start_col, end_line, end_col, opts)
   opts = opts or {}

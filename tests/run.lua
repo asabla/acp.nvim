@@ -595,6 +595,63 @@ test("review history pruning keeps pending reviews and newest settled records", 
   vim.fn.delete(state_dir, "rf")
 end)
 
+test("context-backed runs keep one persistent source marker", function()
+  local Anchor = require("acp_nvim.tasks.anchor")
+  local Controller = require("acp_nvim.tasks.controller")
+  local Persistence = require("acp_nvim.persistence")
+  local Review = require("acp_nvim.review.manager")
+  local state_dir, finish = vim.fn.tempname(), nil
+  local bufnr, path = fixture_buffer({ "target" })
+  local controller = Controller.new({
+    root = vim.fs.dirname(path), store = Persistence.new({ base_dir = state_dir }),
+    queue_config = { review_policy = "after_each" }, execute = function(_, done) finish = done end,
+  })
+  local context = controller:add_context(assert(Anchor.capture(bufnr, 0, 0, 0, 6, { label = " ACP context" })))
+  local selection = assert(Anchor.capture(bufnr, 0, 0, 0, 6, { label = " ACP selection" }))
+  local task = assert(controller:create({
+    anchor = selection, anchors = { selection }, instruction = "Change it", provider = "fake", immediate = true,
+    metadata = { primary_context = true, context_instructions = { "" } },
+  }))
+  local marks = vim.api.nvim_buf_get_extmarks(bufnr, Anchor.namespace, 0, -1, { details = true })
+  equal(#marks, 1); equal(marks[1][4].virt_text[1][1], " ACP context")
+  vim.api.nvim_buf_set_lines(bufnr, 0, 0, false, { "inserted before the context" })
+  finish(nil, { change_record = { kind = "filesystem", root = vim.fs.dirname(path), files = {} } })
+  equal(task.status, "needs_review")
+  marks = vim.api.nvim_buf_get_extmarks(bufnr, Anchor.namespace, 0, -1, { details = true })
+  equal(#marks, 1); equal(marks[1][4].virt_text[1][1], " ACP context")
+  truthy(Review.new(controller):accept(task.id))
+  marks = vim.api.nvim_buf_get_extmarks(bufnr, Anchor.namespace, 0, -1, { details = true })
+  equal(#marks, 1); equal(marks[1][4].virt_text[1][1], " ACP context")
+  truthy(controller:remove_context(context.id))
+  equal(#vim.api.nvim_buf_get_extmarks(bufnr, Anchor.namespace, 0, -1, {}), 0)
+  cleanup_buffer(bufnr, path); vim.fn.delete(state_dir, "rf")
+end)
+
+test("standalone run markers disappear after review", function()
+  local Anchor = require("acp_nvim.tasks.anchor")
+  local Controller = require("acp_nvim.tasks.controller")
+  local Persistence = require("acp_nvim.persistence")
+  local Review = require("acp_nvim.review.manager")
+  local state_dir, finish = vim.fn.tempname(), nil
+  local bufnr, path = fixture_buffer({ "target" })
+  local controller = Controller.new({
+    root = vim.fs.dirname(path), store = Persistence.new({ base_dir = state_dir }),
+    queue_config = { review_policy = "after_each" }, execute = function(_, done) finish = done end,
+  })
+  local selection = assert(Anchor.capture(bufnr, 0, 0, 0, 6, { label = " ACP selection" }))
+  local task = assert(controller:create({
+    anchor = selection, anchors = { selection }, instruction = "Change it", provider = "fake", immediate = true,
+  }))
+  local marks = vim.api.nvim_buf_get_extmarks(bufnr, Anchor.namespace, 0, -1, { details = true })
+  equal(#marks, 1); equal(marks[1][4].virt_text[1][1], " ACP running")
+  finish(nil, { change_record = { kind = "filesystem", root = vim.fs.dirname(path), files = {} } })
+  marks = vim.api.nvim_buf_get_extmarks(bufnr, Anchor.namespace, 0, -1, { details = true })
+  equal(#marks, 1); equal(marks[1][4].virt_text[1][1], " ACP needs review")
+  truthy(Review.new(controller):accept(task.id))
+  equal(#vim.api.nvim_buf_get_extmarks(bufnr, Anchor.namespace, 0, -1, {}), 0)
+  cleanup_buffer(bufnr, path); vim.fn.delete(state_dir, "rf")
+end)
+
 test("controller persists a context set without scheduling selections", function()
   local Anchor = require("acp_nvim.tasks.anchor")
   local Controller = require("acp_nvim.tasks.controller")
