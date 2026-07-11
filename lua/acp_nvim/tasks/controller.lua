@@ -130,6 +130,34 @@ function Controller:_sync_task_markers()
   end
 end
 
+function Controller:consume_task_contexts(task, defer_change)
+  task.metadata = task.metadata or {}
+  if task.metadata.contexts_consumed then return 0 end
+  local used = {}
+  for _, id in pairs(task.metadata.context_ids or {}) do
+    if id then used[id] = true end
+  end
+  local removed = 0
+  for index = #self.contexts, 1, -1 do
+    local entry = self.contexts[index]
+    if used[entry.id] then
+      Anchor.detach(entry.anchor)
+      table.remove(self.contexts, index)
+      removed = removed + 1
+    end
+  end
+  task.metadata.contexts_consumed = true
+  if not defer_change then self:_changed() end
+  return removed
+end
+
+function Controller:_consume_unreviewed_completions()
+  if self.queue.review_policy ~= "never" then return end
+  for _, task in ipairs(self.queue:list()) do
+    if task.status == "completed" then self:consume_task_contexts(task, true) end
+  end
+end
+
 function Controller:_serializable_tasks()
   local tasks = {}
   for _, task in ipairs(self.queue:list()) do
@@ -143,6 +171,7 @@ function Controller:_serializable_tasks()
 end
 
 function Controller:_changed()
+  self:_consume_unreviewed_completions()
   self:_sync_task_markers()
   if not self.loading then
     local ok, err = self.store:save_tasks(self.root, self:_serializable_tasks())

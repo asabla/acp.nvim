@@ -36,6 +36,7 @@ function Manager:accept(id)
     local ok; ok, err = Model.transition(task, "completed"); if not ok then return nil, err end
   end
   task.review = { decision = "accepted", decided_at = now(), attempt = #(task.attempts or {}) }
+  self.controller:consume_task_contexts(task, true)
   self.controller:prune_review_history()
   return true
 end

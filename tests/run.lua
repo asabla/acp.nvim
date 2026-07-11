@@ -595,13 +595,13 @@ test("review history pruning keeps pending reviews and newest settled records", 
   vim.fn.delete(state_dir, "rf")
 end)
 
-test("context-backed runs keep one persistent source marker", function()
+test("accepted runs consume only the contexts they used", function()
   local Anchor = require("acp_nvim.tasks.anchor")
   local Controller = require("acp_nvim.tasks.controller")
   local Persistence = require("acp_nvim.persistence")
   local Review = require("acp_nvim.review.manager")
   local state_dir, finish = vim.fn.tempname(), nil
-  local bufnr, path = fixture_buffer({ "target" })
+  local bufnr, path = fixture_buffer({ "target", "future work" })
   local controller = Controller.new({
     root = vim.fs.dirname(path), store = Persistence.new({ base_dir = state_dir }),
     queue_config = { review_policy = "after_each" }, execute = function(_, done) finish = done end,
@@ -615,14 +615,17 @@ test("context-backed runs keep one persistent source marker", function()
   local marks = vim.api.nvim_buf_get_extmarks(bufnr, Anchor.namespace, 0, -1, { details = true })
   equal(#marks, 1); equal(marks[1][4].virt_text[1][1], " ACP context")
   vim.api.nvim_buf_set_lines(bufnr, 0, 0, false, { "inserted before the context" })
+  local future = controller:add_context(assert(Anchor.capture(bufnr, 2, 0, 2, 11, { label = " ACP context" })))
   finish(nil, { change_record = { kind = "filesystem", root = vim.fs.dirname(path), files = {} } })
   equal(task.status, "needs_review")
   marks = vim.api.nvim_buf_get_extmarks(bufnr, Anchor.namespace, 0, -1, { details = true })
-  equal(#marks, 1); equal(marks[1][4].virt_text[1][1], " ACP context")
+  equal(#marks, 2)
   truthy(Review.new(controller):accept(task.id))
   marks = vim.api.nvim_buf_get_extmarks(bufnr, Anchor.namespace, 0, -1, { details = true })
   equal(#marks, 1); equal(marks[1][4].virt_text[1][1], " ACP context")
-  truthy(controller:remove_context(context.id))
+  equal(#controller.contexts, 1); equal(controller.contexts[1].id, future.id)
+  equal(controller.contexts[1].id == context.id, false)
+  truthy(controller:remove_context(future.id))
   equal(#vim.api.nvim_buf_get_extmarks(bufnr, Anchor.namespace, 0, -1, {}), 0)
   cleanup_buffer(bufnr, path); vim.fn.delete(state_dir, "rf")
 end)
@@ -695,7 +698,7 @@ test("controller creates exactly one harness task from all contexts", function()
   local task = assert(controller:create_harness({ instruction = "Update both together", provider = "fake" }))
   equal(#executions, 1); equal(executions[1].id, task.id); equal(#task.anchors, 2)
   equal(task.instruction, "Update both together"); equal(task.status, "completed")
-  equal(#controller.contexts, 2)
+  equal(#controller.contexts, 0)
   equal(task.metadata.context_instructions, { "Change the first", "Change the second" })
   local prompt = assert(require("acp_nvim.tasks.prompt").build(task))
   truthy(prompt:find("### Instruction for this context\nChange the first", 1, true))
@@ -1290,13 +1293,16 @@ test("review decisions persist on the task model", function()
   local Review = require("acp_nvim.review.manager")
   local task = queue_task("review-decision"); task.status = "needs_review"
   task.result = { change_record = { kind = "filesystem", root = "/tmp", files = {}, post_hashes = {} } }
-  local touched = 0
+  local touched, consumed = 0, 0
   local controller = {
     queue = { list = function() return { task } end, get = function(_, id) return id == task.id and task or nil end },
+    consume_task_contexts = function(_, accepted, deferred)
+      equal(accepted, task); equal(deferred, true); consumed = consumed + 1
+    end,
     prune_review_history = function() touched = touched + 1 end,
   }
   truthy(Review.new(controller):accept(task.id))
-  equal(task.status, "completed"); equal(task.review.decision, "accepted"); equal(touched, 1)
+  equal(task.status, "completed"); equal(task.review.decision, "accepted"); equal(touched, 1); equal(consumed, 1)
 end)
 
 test("needs-changes review decision does not create a queued run", function()
