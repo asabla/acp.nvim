@@ -1055,6 +1055,31 @@ test("session list load and resume follow negotiated capabilities", function()
   vim.fn.delete(state_dir, "rf")
 end)
 
+test("sessions discover and set the agent-provided model config option", function()
+  local Manager = require("acp_nvim.sessions.manager")
+  local Transcript = require("acp_nvim.sessions.transcript")
+  local connection = new_connection()
+  local initialized = false
+  truthy(connection:start(function(err) equal(err, nil); initialized = true end))
+  wait_for(function() return initialized end)
+  local manager = Manager.new(connection, Transcript.new())
+  local created
+  truthy(manager:create(root, function(err, session) equal(err, nil); created = session end))
+  wait_for(function() return created ~= nil end)
+  local models = assert(manager:model_options())
+  equal(models, {
+    { value = "fake-fast", name = "Fake Fast", description = "Fast fixture model", current = true },
+    { value = "fake-deep", name = "Fake Deep", description = "Deep fixture model", current = false },
+  })
+  local selected
+  truthy(manager:set_model("fake-deep", function(err) equal(err, nil); selected = true end))
+  wait_for(function() return selected end)
+  equal(assert(manager:model_options())[2].current, true)
+  local ok, err = manager:set_model("missing")
+  equal(ok, nil); truthy(err:find('does not offer model "missing"', 1, true))
+  truthy(connection:stop(100)); wait_for(function() return connection.process_state == "stopped" end)
+end)
+
 test("anchored task executes through a fake ACP session", function()
   local acp = require("acp_nvim")
   local Anchor = require("acp_nvim.tasks.anchor")

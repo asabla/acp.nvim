@@ -39,6 +39,19 @@ function Manager:_activate(session_id, cwd, status)
   return session
 end
 
+local function config_options(value)
+  return type(value) == "table" and vim.islist(value) and vim.deepcopy(value) or {}
+end
+
+local function model_config(session)
+  for _, option in ipairs(session and session.config_options or {}) do
+    if option.category == "model" then return option end
+  end
+  for _, option in ipairs(session and session.config_options or {}) do
+    if option.id == "model" then return option end
+  end
+end
+
 function Manager:create(cwd, callback)
   if self.connection.initialization_state ~= "initialized" then return nil, "cannot create session before initialization" end
   local id, err = self.connection:request(methods.session_new, { cwd = cwd, mcpServers = {} }, function(rpc_error, result)
@@ -54,11 +67,61 @@ function Manager:create(cwd, callback)
       return
     end
     local session = self:_activate(result.sessionId, cwd, "ready")
+    session.config_options = config_options(result.configOptions)
     self.transcript:add("session", { text = "Session started: " .. session.id, session_id = session.id })
     self:_index(session, { created_at = session.created_at, last_opened_at = now(), availability = "provider", source = "local" })
     if callback then callback(nil, session) end
   end)
   return id, err
+end
+
+function Manager:model_options()
+  local session = self:active()
+  if not session then return nil, "no active ACP session" end
+  local config = model_config(session)
+  if not config or config.type ~= "select" or type(config.options) ~= "table" then
+    return nil, "agent does not expose a selectable model for this session"
+  end
+  local options = {}
+  for _, option in ipairs(config.options) do
+    if type(option.value) == "string" and type(option.name) == "string" then
+      options[#options + 1] = {
+        value = option.value, name = option.name, description = option.description,
+        current = option.value == config.currentValue,
+      }
+    end
+  end
+  if #options == 0 then return nil, "agent exposed an empty model list for this session" end
+  return options
+end
+
+function Manager:set_model(value, callback)
+  local session = self:active()
+  if not session then return nil, "no active ACP session" end
+  local config = model_config(session)
+  if not config or config.type ~= "select" or type(config.options) ~= "table" then
+    return nil, "agent does not expose a selectable model for this session"
+  end
+  local known = false
+  for _, option in ipairs(config.options) do
+    if option.value == value then known = true; break end
+  end
+  if not known then return nil, ("agent does not offer model %q for this session"):format(tostring(value)) end
+  if config.currentValue == value then
+    if callback then callback(nil, session.config_options) end
+    return true
+  end
+  return self.connection:request(methods.session_set_config_option, {
+    sessionId = session.id, configId = config.id, value = value,
+  }, function(rpc_error, result)
+    if rpc_error then if callback then callback(rpc_error.message) end; return end
+    if type(result) ~= "table" or type(result.configOptions) ~= "table" or not vim.islist(result.configOptions) then
+      if callback then callback("agent returned an invalid session/set_config_option response") end
+      return
+    end
+    session.config_options = config_options(result.configOptions)
+    if callback then callback(nil, session.config_options) end
+  end)
 end
 
 function Manager:list(opts, callback)
@@ -172,6 +235,8 @@ function Manager:handle_update(params)
       session.title = update.title ~= vim.NIL and update.title or session.title
       self:_index(session, { title = session.title, updated_at = update.updatedAt ~= vim.NIL and update.updatedAt or now() })
     end
+  elseif kind == "config_option_update" then
+    session.config_options = config_options(update.configOptions)
   end
   self:_cache(params.sessionId)
 end

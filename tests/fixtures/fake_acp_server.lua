@@ -1,5 +1,16 @@
 local session_id = "fake-session-1"
 local pending_prompt = nil
+local current_model = "fake-fast"
+
+local function config_options()
+  return { {
+    id = "model", name = "Model", category = "model", type = "select", currentValue = current_model,
+    options = {
+      { value = "fake-fast", name = "Fake Fast", description = "Fast fixture model" },
+      { value = "fake-deep", name = "Fake Deep", description = "Deep fixture model" },
+    },
+  } }
+end
 
 local function send(message)
   io.stdout:write(vim.json.encode(message) .. "\n")
@@ -25,7 +36,14 @@ for line in io.lines() do
         })
       end
     elseif message.method == "session/new" then
-      response(message.id, { sessionId = session_id })
+      response(message.id, { sessionId = session_id, configOptions = config_options() })
+    elseif message.method == "session/set_config_option" then
+      if message.params.configId ~= "model" or (message.params.value ~= "fake-fast" and message.params.value ~= "fake-deep") then
+        send({ jsonrpc = "2.0", id = message.id, error = { code = -32602, message = "invalid model" } })
+      else
+        current_model = message.params.value
+        response(message.id, { configOptions = config_options() })
+      end
     elseif message.method == "session/list" then
       response(message.id, { sessions = {
         { sessionId = "listed-session", cwd = message.params.cwd or vim.fn.getcwd(), title = "Listed fake session", updatedAt = "2026-01-02T03:04:05Z" },
@@ -52,7 +70,7 @@ for line in io.lines() do
         update = { sessionUpdate = "plan", entries = { { status = "completed", content = "Fake plan" } } },
       } })
       if text == "wait" then pending_prompt = message.id
-      else response(message.id, { stopReason = "end_turn" }) end
+      else response(message.id, { stopReason = "end_turn", model = current_model }) end
     elseif message.method == "session/cancel" and pending_prompt then
       response(pending_prompt, { stopReason = "cancelled" })
       pending_prompt = nil
