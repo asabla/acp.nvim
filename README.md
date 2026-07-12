@@ -82,6 +82,10 @@ Defaults:
   permission_presentation = "auto", -- "auto" or "notify"
   idle_timeout = 300000,
   request_timeout = 30000,
+  input = {
+    width = 80,
+    max_height = 0.8, -- fraction of editor height; values above 1 are rows
+  },
   mappings = {
     add_context = false,
     add_context_with_instruction = false,
@@ -95,6 +99,13 @@ Defaults:
 Mappings are opt-in and work in normal and visual mode. A normal-mode context
 captures the cursor line; a visual-mode context captures the selected lines.
 
+Context notes and the focused overall-instruction prompt use a multiline
+floating buffer. Its width stays fixed while wrapped text and explicit newlines
+grow the height up to `input.max_height`. Press `<C-s>` or `:write` to submit;
+press `<C-c>` or `q` in normal mode to cancel. The defaults are 80 columns and
+80% of the available editor height. Set `max_height` above `1` to use an exact
+row limit instead of a fraction.
+
 ## Workflow
 
 1. Run `:AcpContextAdd` over a range, or use the configured mapping.
@@ -102,7 +113,7 @@ captures the cursor line; a visual-mode context captures the selected lines.
 3. Open `:AcpContext`.
 4. Stage contexts with `x` or stage all with `a`.
 5. Press `e` and write the overall instruction above the preview marker, or
-   press `s` with it blank to enter it in a focused prompt.
+   press `s` with it blank to enter it in the multiline prompt.
 6. Press `s` or `:write` to enqueue the frozen message.
 7. Follow the transcript that opens for the target session.
 

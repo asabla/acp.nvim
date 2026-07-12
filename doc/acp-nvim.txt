@@ -40,6 +40,11 @@ Available mapping fields are add_context, add_context_with_instruction,
 remove_context, open_context, and open_sessions. Each is false by default or
 accepts a mapping string. See README.md for the complete defaults.
 
+Context and overall-instruction prompts use a multiline floating buffer. The
+default input.width is 80 columns and input.max_height is 0.8, meaning 80% of
+the available editor height. A max_height above 1 is interpreted as rows.
+<C-s> or :write submits; <C-c> or normal-mode q cancels.
+
 ===============================================================================
 3. COMMANDS                                              *acp-nvim-commands*
 
@@ -63,7 +68,9 @@ Write the overall instruction above the preview marker. Sending freezes staged
 source and diagnostics. Context is removed only after enqueue succeeds. [ ] is
 unstaged and [x] is staged; the preview contains both states. The buffer shows
 its local key legend above the editable instruction. Sending with a blank
-overall instruction opens a focused input prompt instead of failing.
+overall instruction opens the multiline input buffer instead of failing. Its
+width remains fixed and its height grows with wrapped or explicit lines up to
+the configured maximum.
 
 Views link AcpNvimTitle, AcpNvimHelp, AcpNvimMarker, AcpNvimSource,
 AcpNvimStaged, AcpNvimUnstaged, AcpNvimCode, AcpNvimUser, AcpNvimAgent,

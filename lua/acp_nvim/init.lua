@@ -3,6 +3,7 @@ local Store = require("acp_nvim.context.store")
 local Prompt = require("acp_nvim.context.prompt")
 local Manager = require("acp_nvim.sessions.manager")
 local Workspace = require("acp_nvim.workspace")
+local Input = require("acp_nvim.ui.input")
 
 local M = { _state = nil }
 
@@ -16,6 +17,13 @@ end
 local function visual_range()
   local first, last = vim.fn.line("v"), vim.fn.line(".")
   return math.min(first, last), math.max(first, last)
+end
+
+local function input(state, prompt, default, callback)
+  Input.open(vim.tbl_extend("force", vim.deepcopy(state.config.input), {
+    prompt = prompt,
+    default = default or "",
+  }), callback)
 end
 
 function M.setup(opts)
@@ -78,10 +86,10 @@ function M.setup(opts)
       end)
     end
     if state.instruction:match("^%s*$") then
-      vim.ui.input({ prompt = "Overall instruction: " }, function(input)
-        if input == nil then return end
-        if input:match("^%s*$") then return notify_error("an overall instruction is required") end
-        state.instruction = input
+      input(state, "Overall instruction", state.instruction, function(value)
+        if value == nil then return end
+        if value:match("^%s*$") then return notify_error("an overall instruction is required") end
+        state.instruction = value
         require("acp_nvim.ui.context").render(state, { skip_capture = true })
         enqueue()
       end)
@@ -132,9 +140,9 @@ end
 
 function M.add_context_with_instruction(buf, first, last)
   local state = ensure(); buf = buf == 0 and vim.api.nvim_get_current_buf() or buf
-  vim.ui.input({ prompt = "Context instruction: " }, function(input)
-    if input == nil then return end
-    local _, err = state.store:add(buf, first, last, input); if err then notify_error(err) end
+  input(state, "Context instruction", "", function(value)
+    if value == nil then return end
+    local _, err = state.store:add(buf, first, last, value); if err then notify_error(err) end
   end)
 end
 

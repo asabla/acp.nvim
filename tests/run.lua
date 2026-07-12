@@ -28,10 +28,13 @@ test("configuration validates the first-release surface", function()
   local Config = require("acp_nvim.config")
   local config = assert(Config.resolve({ harness = "codex", model = "gpt-test", session_policy = "new" }))
   equal(config.harness, "codex"); equal(config.model, "gpt-test"); equal(config.session_policy, "new")
+  equal(config.input, { width = 80, max_height = 0.8 })
   local invalid, err = Config.resolve({ harness = "missing" })
   equal(invalid, nil); truthy(err:find("unknown harness", 1, true))
   invalid, err = Config.resolve({ permission_presentation = "hidden" })
   equal(invalid, nil); truthy(err:find("permission_presentation", 1, true))
+  invalid, err = Config.resolve({ input = { width = 0 } })
+  equal(invalid, nil); truthy(err:find("input.width", 1, true))
 end)
 
 test("harness identifiers resolve to installed ACP executables", function()
@@ -208,6 +211,33 @@ test("session dashboard highlights titles and statuses", function()
   require("acp_nvim.ui.dashboard").render(state)
   truthy(#vim.api.nvim_buf_get_extmarks(buf, require("acp_nvim.highlights").namespace, 0, -1, { details = true }) >= 4)
   vim.api.nvim_buf_delete(buf, { force = true })
+end)
+
+test("multiline input keeps its width and grows only to its maximum height", function()
+  local result
+  local input = require("acp_nvim.ui.input").open({
+    prompt = "Context instruction", width = 40, max_height = 4, default = "",
+  }, function(value) result = value end)
+  local initial = vim.api.nvim_win_get_config(input.win)
+  equal(initial.width, 40); equal(initial.height, 1)
+  vim.api.nvim_buf_set_lines(input.buf, 0, -1, false, { "one", "two", "three" })
+  vim.api.nvim_exec_autocmds("TextChanged", { buffer = input.buf })
+  equal(vim.api.nvim_win_get_config(input.win).height, 3)
+  local text = string.rep("word ", 40)
+  vim.api.nvim_buf_set_lines(input.buf, 0, -1, false, { text })
+  vim.api.nvim_exec_autocmds("TextChanged", { buffer = input.buf })
+  local grown = vim.api.nvim_win_get_config(input.win)
+  equal(grown.width, 40); equal(grown.height, 4)
+  vim.fn.maparg("<C-s>", "n", false, true).callback()
+  equal(result, text)
+  equal(vim.api.nvim_win_is_valid(input.win), false)
+
+  local cancellations = 0
+  local cancelled = require("acp_nvim.ui.input").open({
+    prompt = "Overall instruction", width = 40, max_height = 4,
+  }, function(value) equal(value, nil); cancellations = cancellations + 1 end)
+  vim.fn.maparg("q", "n", false, true).callback()
+  equal(cancellations, 1); equal(vim.api.nvim_win_is_valid(cancelled.win), false)
 end)
 
 test("workspace resolution canonicalizes paths and rejects mixed projects", function()
@@ -458,10 +488,11 @@ test("e2e: collect two ranges, stage, send, and open transcript", function()
   vim.api.nvim_buf_set_lines(source_buf, 0, -1, false, { "local one = 1", "local two = 2", "return one + two" })
   vim.api.nvim_set_current_buf(source_buf)
   app.add_context(source_buf, 1, 1)
-  local original_input = vim.ui.input
-  vim.ui.input = function(_, callback) callback("keep this return shape") end
+  local Input = require("acp_nvim.ui.input")
+  local original_input = Input.open
+  Input.open = function(_, callback) callback("keep this return shape") end
   app.add_context_with_instruction(source_buf, 3, 3)
-  vim.ui.input = original_input
+  Input.open = original_input
   equal(#state.store:list(), 2); equal(state.store:list()[2].instruction, "keep this return shape")
 
   local Transcript = require("acp_nvim.sessions.transcript")
@@ -489,10 +520,10 @@ test("e2e: collect two ranges, stage, send, and open transcript", function()
   local source_mark = vim.api.nvim_buf_get_extmark_by_id(source_buf, require("acp_nvim.context.store").namespace, source_item.extmark, { details = true })
   equal(source_mark[3].hl_group, nil)
   truthy(source_mark[3].virt_text[1][1]:find("ACP staged", 1, true))
-  local original_overall_input = vim.ui.input
-  vim.ui.input = function(opts, callback) equal(opts.prompt, "Overall instruction: "); callback("Refactor both values") end
+  local original_overall_input = Input.open
+  Input.open = function(opts, callback) equal(opts.prompt, "Overall instruction"); callback("Refactor both values") end
   vim.fn.maparg("s", "n", false, true).callback()
-  vim.ui.input = original_overall_input
+  Input.open = original_overall_input
   wait_for(function() return #state.store:list() == 0 end, "staged contexts were not consumed")
   truthy(fake_manager.message.prompt:find("Refactor both values", 1, true))
   truthy(fake_manager.message.prompt:find("keep this return shape", 1, true))
@@ -585,11 +616,12 @@ test("first-use visual mappings capture the live selection", function()
   local first = app._state.store:snapshot(app._state.store:list()[1])
   equal({ first.start_line, first.end_line, first.text }, { 1, 2, "one\ntwo" })
 
-  local original_input = vim.ui.input
-  vim.ui.input = function(_, callback) callback("third-line note") end
+  local Input = require("acp_nvim.ui.input")
+  local original_input = Input.open
+  Input.open = function(_, callback) callback("third-line note") end
   vim.cmd("normal! G0V")
   vim.fn.maparg("gI", "x", false, true).callback()
-  vim.ui.input = original_input
+  Input.open = original_input
   local second = app._state.store:snapshot(app._state.store:list()[2])
   equal({ second.start_line, second.end_line, second.instruction }, { 3, 3, "third-line note" })
   vim.api.nvim_buf_delete(buf, { force = true }); app._reset()

@@ -7,6 +7,10 @@ local defaults = {
   permission_presentation = "auto",
   idle_timeout = 300000,
   request_timeout = 30000,
+  input = {
+    width = 80,
+    max_height = 0.8,
+  },
   mappings = {
     add_context = false,
     add_context_with_instruction = false,
@@ -36,6 +40,13 @@ function M.resolve(opts)
   end
   if type(config.request_timeout) ~= "number" or config.request_timeout <= 0 then
     return nil, "request_timeout must be a positive number"
+  end
+  if type(config.input) ~= "table" then return nil, "input must be a table" end
+  if type(config.input.width) ~= "number" or config.input.width < 1 or config.input.width % 1 ~= 0 then
+    return nil, "input.width must be a positive integer"
+  end
+  if type(config.input.max_height) ~= "number" or config.input.max_height <= 0 then
+    return nil, "input.max_height must be a positive number"
   end
   if type(config.mappings) ~= "table" then return nil, "mappings must be a table" end
   local known_mappings = { add_context = true, add_context_with_instruction = true, remove_context = true, open_context = true, open_sessions = true }
