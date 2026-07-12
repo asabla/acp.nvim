@@ -10,6 +10,11 @@ function M.check()
   local executable = harness and harness.command[1]
   if executable and vim.fn.executable(executable) == 1 then vim.health.ok(("%s executable: %s"):format(config.harness, executable))
   else vim.health.error(("Missing %s executable: %s"):format(config.harness, executable or "unknown")) end
+  if config.ui.backend == "telescope" then
+    local available, telescope_error = require("acp_nvim.ui.telescope").available()
+    if available then vim.health.ok("Telescope view backend is available")
+    else vim.health.error("ui.backend is 'telescope', but telescope.nvim is unavailable: " .. telescope_error) end
+  end
   vim.health.info("ACP processes start lazily; setup() does not connect")
 end
 

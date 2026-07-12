@@ -4,6 +4,7 @@ local Prompt = require("acp_nvim.context.prompt")
 local Manager = require("acp_nvim.sessions.manager")
 local Workspace = require("acp_nvim.workspace")
 local Input = require("acp_nvim.ui.input")
+local Backend = require("acp_nvim.ui.backend")
 
 local M = { _state = nil }
 
@@ -50,7 +51,7 @@ function M.setup(opts)
     on_change = function()
       vim.schedule(function()
         for id in pairs(state.session_bufs) do require("acp_nvim.ui.session").render(state, id) end
-        require("acp_nvim.ui.dashboard").render(state)
+        Backend.refresh_sessions(state)
       end)
     end,
     on_permission = function(params, reply)
@@ -80,7 +81,7 @@ function M.setup(opts)
           if queue_error then return notify_error(queue_error) end
           local ids = {}; for _, context in ipairs(contexts) do ids[#ids + 1] = context.id end
           state.store:consume(ids); state.instruction = ""
-          require("acp_nvim.ui.context").render(state, { skip_capture = true })
+          Backend.refresh_context(state)
           require("acp_nvim.ui.session").open(state, session_id)
         end)
       end)
@@ -90,7 +91,7 @@ function M.setup(opts)
         if value == nil then return end
         if value:match("^%s*$") then return notify_error("an overall instruction is required") end
         state.instruction = value
-        require("acp_nvim.ui.context").render(state, { skip_capture = true })
+        Backend.refresh_context(state)
         enqueue()
       end)
     else enqueue() end
@@ -150,19 +151,25 @@ function M.remove_context(buf, first, last)
   local state = ensure(); buf = buf == 0 and vim.api.nvim_get_current_buf() or buf
   local removed = state.store:remove_range(buf, first, last)
   if removed == 0 then vim.notify("acp.nvim: no context intersects this range", vim.log.levels.INFO) end
-  require("acp_nvim.ui.context").render(state)
+  Backend.refresh_context(state)
   return removed
 end
 
-function M.open_context() return require("acp_nvim.ui.context").open(ensure()) end
+function M.open_context()
+  local view, err = Backend.open_context(ensure())
+  if not view and err then notify_error(err) end
+  return view
+end
 function M.open_sessions()
   local state = ensure()
   local workspace = state.dashboard_workspace
-  if not workspace or not vim.api.nvim_buf_is_valid(state.dashboard_buf or -1) or vim.api.nvim_get_current_buf() ~= state.dashboard_buf then
+  if state.config.ui.backend == "telescope" or not workspace or not vim.api.nvim_buf_is_valid(state.dashboard_buf or -1) or vim.api.nvim_get_current_buf() ~= state.dashboard_buf then
     local err; workspace, err = Workspace.current()
     if not workspace then return notify_error(err) end
   end
-  return require("acp_nvim.ui.dashboard").open(state, workspace)
+  local view, err = Backend.open_sessions(state, workspace)
+  if not view and err then notify_error(err) end
+  return view
 end
 function M._reset() if M._state and M._state.manager then M._state.manager:stop() end; M._state = nil end
 

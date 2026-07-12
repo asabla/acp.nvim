@@ -1,10 +1,9 @@
 local Highlights = require("acp_nvim.highlights")
 local M = {}
 
-function M.render(state, session_id)
+function M.lines(state, session_id)
   local session = state.manager.sessions[session_id]
-  local buf = state.session_bufs[session_id]
-  if not session or not buf or not vim.api.nvim_buf_is_valid(buf) then return end
+  if not session then return {} end
   local lines = { ("# ACP session %s [%s]"):format(session.id, session.status) }
   if session.cwd then lines[#lines + 1] = "# Workspace: " .. session.cwd end
   if session.connection_state then lines[#lines + 1] = "# Connection: " .. session.connection_state end
@@ -38,6 +37,13 @@ function M.render(state, session_id)
       vim.list_extend(lines, vim.split(unified, "\n", { plain = true, trimempty = true }))
     end
   end
+  return lines
+end
+
+function M.render(state, session_id)
+  local buf = state.session_bufs[session_id]
+  if not state.manager.sessions[session_id] or not buf or not vim.api.nvim_buf_is_valid(buf) then return end
+  local lines = M.lines(state, session_id)
   vim.bo[buf].modifiable = true; vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines); vim.bo[buf].modifiable = false
   Highlights.setup(); Highlights.clear(buf)
   for index, line in ipairs(lines) do

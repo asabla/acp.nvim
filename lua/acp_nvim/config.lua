@@ -11,6 +11,10 @@ local defaults = {
     width = 80,
     max_height = 0.8,
   },
+  ui = {
+    backend = "native",
+    telescope = {},
+  },
   mappings = {
     add_context = false,
     add_context_with_instruction = false,
@@ -48,6 +52,11 @@ function M.resolve(opts)
   if type(config.input.max_height) ~= "number" or config.input.max_height <= 0 then
     return nil, "input.max_height must be a positive number"
   end
+  if type(config.ui) ~= "table" then return nil, "ui must be a table" end
+  if config.ui.backend ~= "native" and config.ui.backend ~= "telescope" then
+    return nil, "ui.backend must be 'native' or 'telescope'"
+  end
+  if type(config.ui.telescope) ~= "table" then return nil, "ui.telescope must be a table" end
   if type(config.mappings) ~= "table" then return nil, "mappings must be a table" end
   local known_mappings = { add_context = true, add_context_with_instruction = true, remove_context = true, open_context = true, open_sessions = true }
   for name, lhs in pairs(config.mappings) do
