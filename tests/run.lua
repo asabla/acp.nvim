@@ -344,7 +344,7 @@ end)
 
 test("detached sessions fall back to load and refuse undocumented continuity", function()
   local generation, calls = 0, {}
-  local capabilities = { {}, { loadSession = true }, {} }
+  local capabilities = { {}, { loadSession = true }, { loadSession = false, sessionCapabilities = { resume = false } } }
   local function factory()
     generation = generation + 1
     local client = { state = "disconnected", capabilities = capabilities[generation] or {} }
@@ -634,9 +634,9 @@ test("session discovery is capability-gated, paginated, and load replays transcr
   manager:stop()
 end)
 
-test("unsupported session discovery still participates in idle disconnect", function()
+test("false session discovery capability is unsupported and still idles", function()
   local stopped = false
-  local fake = { state = "disconnected", capabilities = {} }
+  local fake = { state = "disconnected", capabilities = { sessionCapabilities = { list = false } } }
   function fake:start(cb) self.state = "ready"; cb(); return true end
   function fake:stop() stopped = true; self.state = "disconnected"; return true end
   local config = assert(require("acp_nvim.config").resolve({ idle_timeout = 10 }))

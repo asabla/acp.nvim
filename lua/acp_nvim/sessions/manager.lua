@@ -99,7 +99,7 @@ function Manager:_ensure_attached(session, callback, requested_method)
   local capabilities = self.client.capabilities or {}
   local session_capabilities = capabilities.sessionCapabilities
   local method = requested_method
-  if not method and type(session_capabilities) == "table" and session_capabilities.resume ~= nil then method = "session/resume"
+  if not method and type(session_capabilities) == "table" and session_capabilities.resume then method = "session/resume"
   elseif not method and capabilities.loadSession then method = "session/load" end
   if not method then
     session.connection_state = "detached"
@@ -201,7 +201,7 @@ function Manager:discover(workspace, callback)
   self:_ensure_client(function(connection_error)
     if connection_error then self.discovery[workspace] = { status = "failed", error = connection_error }; self:_changed(); return callback(connection_error) end
     local session_capabilities = self.client.capabilities.sessionCapabilities
-    if type(session_capabilities) ~= "table" or session_capabilities.list == nil then
+    if type(session_capabilities) ~= "table" or not session_capabilities.list then
       self.discovered_by_workspace[workspace] = {}
       self.discovery[workspace] = { status = "unsupported" }; self:_changed(); self:_schedule_idle(); return callback(nil, {})
     end
