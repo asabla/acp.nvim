@@ -139,12 +139,13 @@ test("structured harness diffs are retained and rendered", function()
   transcript:update({ sessionUpdate = "tool_call", toolCallId = "edit", title = "Edit", status = "completed", content = {
     { type = "diff", path = "/tmp/a.lua", oldText = "old\n", newText = "new\n" },
   } })
+  transcript:update({ sessionUpdate = "plan", entries = { { status = "in_progress", content = "Change the file" } } })
   equal(transcript.diff_order, { "/tmp/a.lua" }); equal(transcript.diffs["/tmp/a.lua"].newText, "new\n")
   local buf = vim.api.nvim_create_buf(false, true)
   local state = { manager = { sessions = { s = { id = "s", status = "idle", transcript = transcript } } }, session_bufs = { s = buf } }
   require("acp_nvim.ui.session").render(state, "s")
   local rendered = table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "\n")
-  truthy(rendered:find("## Changes", 1, true)); truthy(rendered:find("+new", 1, true))
+  truthy(rendered:find("## Changes", 1, true)); truthy(rendered:find("+new", 1, true)); truthy(rendered:find("Change the file", 1, true))
   vim.api.nvim_buf_delete(buf, { force = true })
 end)
 

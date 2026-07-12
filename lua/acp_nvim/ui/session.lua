@@ -6,15 +6,24 @@ function M.render(state, session_id)
   if not session or not buf or not vim.api.nvim_buf_is_valid(buf) then return end
   local lines = { ("# ACP session %s [%s]"):format(session.id, session.status), "" }
   for _, event in ipairs(session.transcript.events) do
-    if event.type == "user" then lines[#lines + 1] = "## You"
-    elseif event.type == "agent" then lines[#lines + 1] = "## Agent"
-    elseif event.type == "thought" then lines[#lines + 1] = "_Thinking_"
-    else lines[#lines + 1] = ("[%s]"):format(event.type) end
-    vim.list_extend(lines, vim.split(event.text or "", "\n", { plain = true })); lines[#lines + 1] = ""
+    if event.type == "user" or event.type == "agent" or event.type == "status" then
+      lines[#lines + 1] = event.type == "user" and "## You" or (event.type == "agent" and "## Agent" or "## Status")
+      vim.list_extend(lines, vim.split(event.text or "", "\n", { plain = true })); lines[#lines + 1] = ""
+    end
   end
+  if session.transcript.plan and #session.transcript.plan > 0 then
+    lines[#lines + 1] = "## Plan"
+    for _, entry in ipairs(session.transcript.plan) do lines[#lines + 1] = ("- [%s] %s"):format(entry.status or "pending", entry.content or entry.title or "") end
+    lines[#lines + 1] = ""
+  end
+  if state.permissions and state.permissions[session_id] then lines[#lines + 1] = "Permission required — press p to respond" end
   local activity = session.transcript:activity()
   if activity then lines[#lines + 1] = "Currently: " .. activity
   elseif session.transcript.tool_count > 0 then lines[#lines + 1] = ("Tool calls: %d"):format(session.transcript.tool_count) end
+  for _, id in ipairs(session.transcript.tool_order) do
+    local tool = session.transcript.tools[id]
+    if tool.status == "failed" then lines[#lines + 1] = "Failed: " .. tool.title end
+  end
   if #session.transcript.diff_order > 0 then
     lines[#lines + 1] = ""; lines[#lines + 1] = "## Changes"
     for _, path in ipairs(session.transcript.diff_order) do
