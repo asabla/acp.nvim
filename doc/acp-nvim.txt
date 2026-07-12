@@ -90,6 +90,10 @@ notification-mode permission.
 Session discovery and loading are capability-gated. No provider-specific
 history fallback is used.
 
+The connection process has one launch directory, but every workspace-sensitive
+ACP request carries the canonical project directory. Session identity and reuse
+therefore do not depend on where setup() first ran.
+
 Idle disconnect marks known sessions detached without forgetting workspace
 reuse. The next message reattaches with session/resume, falling back to
 session/load with idempotent transcript replay. Unsupported continuity fails

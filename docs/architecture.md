@@ -144,6 +144,10 @@ updates `last_activity`. The idle timer stops a ready connection only after all
 attached sessions are idle and no activity has occurred for five minutes.
 `VimLeavePre` stops every connection.
 
+The process launch directory is incidental connection configuration. Canonical
+workspace is carried on each workspace-sensitive ACP request and is the key for
+discovery and reuse; it is never inferred from the process cwd after setup.
+
 Connection shutdown marks session attachments detached but preserves canonical
 workspace reuse bindings. Before dispatch, detached sessions are restored with
 negotiated `session/resume` or `session/load`. Load replay is idempotent by

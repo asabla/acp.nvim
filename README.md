@@ -176,6 +176,12 @@ resolved when context is frozen, not when `setup()` runs. A message whose
 contexts span multiple repositories is rejected instead of being sent under an
 ambiguous working directory.
 
+The subprocess has one launch directory because that is how operating systems
+start processes, but it is not used as session identity. Every ACP
+`session/new`, `session/list`, `session/load`, and `session/resume` request gets
+the canonical workspace for that operation. OpenCode and Codex ACP adapters are
+therefore handled by the same protocol-level workspace model.
+
 State collected by the plugin is memory-only. Harness-provided session history
 can be rediscovered after reconnecting; local context and queues cannot.
 
@@ -197,8 +203,9 @@ failed or conflicting merge preserves the buffer.
 
 Prompts can contain source, diagnostics, paths, and local instructions. They are
 sent to the selected harness. The harness subprocess inherits Neovim's
-environment and works in the current project directory. Permission requests are
-never globally auto-approved. Raw ACP logging is not enabled by this release.
+environment; each session receives its canonical workspace through ACP.
+Permission requests are never globally auto-approved. Raw ACP logging is not
+enabled by this release.
 
 ## Tests
 

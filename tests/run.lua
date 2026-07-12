@@ -502,6 +502,35 @@ test("e2e: collect two ranges, stage, send, and open transcript", function()
   vim.api.nvim_buf_delete(source_buf, { force = true }); app._reset()
 end)
 
+test("e2e: sending context uses its workspace instead of setup cwd", function()
+  local app = require("acp_nvim")
+  local original_cwd = vim.fn.getcwd()
+  local setup_root, context_root = vim.fn.tempname(), vim.fn.tempname()
+  vim.fn.mkdir(setup_root .. "/.git", "p"); vim.fn.mkdir(context_root .. "/.git", "p")
+  local source_path = context_root .. "/main.py"
+  vim.fn.writefile({ "print('context workspace')" }, source_path)
+  vim.fn.chdir(setup_root)
+  app.setup({ idle_timeout = 0 })
+  local state = app._state
+  local source_buf = vim.fn.bufadd(source_path); vim.fn.bufload(source_buf); vim.api.nvim_set_current_buf(source_buf)
+  app.add_context(source_buf, 1, 1); state.store:stage_all(true); state.instruction = "Inspect this"
+
+  local Transcript = require("acp_nvim.sessions.transcript")
+  local fake_manager = { sessions = { workspace = { id = "workspace", status = "idle", queue = {}, transcript = Transcript.new() } } }
+  function fake_manager:enqueue(message, callback) self.message = message; callback(nil, "workspace") end
+  function fake_manager:stop() end
+  function fake_manager:cancel() return true end
+  state.manager = fake_manager
+
+  state.send()
+  wait_for(function() return fake_manager.message ~= nil and #state.store:list() == 0 end, "context was not queued and consumed")
+  equal(fake_manager.message.workspace, assert(require("acp_nvim.workspace").canonical(context_root)))
+  equal(assert(require("acp_nvim.workspace").canonical(fake_manager.message.contexts[1].path)), assert(require("acp_nvim.workspace").canonical(source_path)))
+
+  app._reset(); vim.api.nvim_buf_delete(source_buf, { force = true }); vim.fn.chdir(original_cwd)
+  vim.fn.delete(setup_root, "rf"); vim.fn.delete(context_root, "rf")
+end)
+
 test("context actions resolve from source preview lines", function()
   local app = require("acp_nvim")
   app.setup({ idle_timeout = 0 })
