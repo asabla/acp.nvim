@@ -5,6 +5,7 @@ function M.render(state, session_id)
   local buf = state.session_bufs[session_id]
   if not session or not buf or not vim.api.nvim_buf_is_valid(buf) then return end
   local lines = { ("# ACP session %s [%s]"):format(session.id, session.status), "" }
+  if #(session.queue or {}) > 0 then lines[#lines + 1] = ("Queued messages: %d (q cancels the next)"):format(#session.queue); lines[#lines + 1] = "" end
   for _, event in ipairs(session.transcript.events) do
     if event.type == "user" or event.type == "agent" or event.type == "status" then
       lines[#lines + 1] = event.type == "user" and "## You" or (event.type == "agent" and "## Agent" or "## Status")
@@ -47,6 +48,7 @@ function M.open(state, session_id)
     vim.api.nvim_buf_set_name(buf, "acp://session/" .. session_id)
     vim.bo[buf].bufhidden = "hide"; vim.bo[buf].filetype = "acp-session"
     vim.keymap.set("n", "c", function() local ok, err = state.manager:cancel(session_id); if not ok then vim.notify(err, vim.log.levels.WARN) end end, { buffer = buf, desc = "Cancel active prompt" })
+    vim.keymap.set("n", "q", function() local ok, err = state.manager:cancel_queued(session_id); if not ok then vim.notify(err, vim.log.levels.WARN) end end, { buffer = buf, desc = "Cancel next queued message" })
     vim.keymap.set("n", "p", function() state.present_permission(session_id) end, { buffer = buf, desc = "Answer pending permission" })
   end
   vim.api.nvim_set_current_buf(buf); M.render(state, session_id); return buf

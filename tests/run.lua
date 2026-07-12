@@ -216,6 +216,24 @@ test("session manager reuses a session and applies the configured model", functi
   manager:stop()
 end)
 
+test("queued session messages can be cancelled without affecting the active turn", function()
+  local prompt_callback
+  local fake = { state = "disconnected" }
+  function fake:start(cb) self.state = "ready"; cb(); return true end
+  function fake:request(method, _, cb)
+    if method == "session/new" then cb(nil, { sessionId = "s1" }) elseif method == "session/prompt" then prompt_callback = cb end
+    return true
+  end
+  function fake:stop() return true end
+  local manager = require("acp_nvim.sessions.manager").new(assert(require("acp_nvim.config").resolve({ idle_timeout = 0 })), { client_factory = function() return fake end })
+  manager:enqueue({ instruction = "active", prompt = "active" }, function() end)
+  local queued_id
+  manager:enqueue({ instruction = "queued", prompt = "queued" }, function(_, _, id) queued_id = id end)
+  equal(#manager.sessions.s1.queue, 1); assert(manager:cancel_queued("s1", queued_id)); equal(#manager.sessions.s1.queue, 0)
+  prompt_callback(nil, {}); equal(manager.sessions.s1.status, "idle")
+  manager:stop()
+end)
+
 test("e2e: collect two ranges, stage, send, and open transcript", function()
   require("acp_nvim.commands").register()
   local app = require("acp_nvim")

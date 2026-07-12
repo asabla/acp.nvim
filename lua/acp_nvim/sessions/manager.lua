@@ -10,7 +10,7 @@ function Manager.new(config, opts)
   return setmetatable({
     config = config, cwd = opts.cwd or vim.fn.getcwd(), client_factory = opts.client_factory,
     client = nil, connecting = false, waiters = {}, sessions = {}, order = {}, reuse_id = nil,
-    discovered = {}, discovered_order = {},
+    discovered = {}, discovered_order = {}, next_message_id = 1,
     on_change = opts.on_change, on_permission = opts.on_permission, on_diff = opts.on_diff, idle_timer = nil,
   }, Manager)
 end
@@ -104,15 +104,17 @@ function Manager:enqueue(message, callback)
     local function queued(err, session)
       if err then return callback(err) end
       if self.config.session_policy == "reuse" then self.reuse_id = session.id end
-      session.queue[#session.queue + 1] = vim.deepcopy(message)
-      callback(nil, session.id); self:_dispatch(session)
+      local queued_message = vim.deepcopy(message)
+      queued_message.id = self.next_message_id; self.next_message_id = self.next_message_id + 1
+      session.queue[#session.queue + 1] = queued_message
+      callback(nil, session.id, queued_message.id); self:_dispatch(session)
     end
     if existing then queued(nil, existing) else self:_new_session(queued) end
   end)
 end
 
 function Manager:connect(callback)
-  self:_ensure_client(function(err) if callback then callback(err) end end)
+  self:_ensure_client(function(err) if not err then self:_schedule_idle() end; if callback then callback(err) end end)
 end
 
 function Manager:discover(callback)
@@ -133,7 +135,7 @@ function Manager:discover(callback)
           found[info.sessionId] = info
         end
         if result.nextCursor then page(result.nextCursor)
-        else self.discovered, self.discovered_order = found, order; self:_changed(); callback(nil, found) end
+        else self.discovered, self.discovered_order = found, order; self:_changed(); self:_schedule_idle(); callback(nil, found) end
       end)
     end
     page(nil)
@@ -175,6 +177,15 @@ function Manager:cancel(session_id)
   if not session then return nil, "unknown session" end
   if session.status ~= "running" then return nil, "session is not running" end
   return self.client:notify("session/cancel", { sessionId = session_id })
+end
+
+function Manager:cancel_queued(session_id, message_id)
+  local session = self.sessions[session_id]
+  if not session then return nil, "unknown session" end
+  for index, message in ipairs(session.queue) do
+    if message_id == nil or message.id == message_id then table.remove(session.queue, index); self:_changed(); self:_schedule_idle(); return true end
+  end
+  return nil, "session has no matching queued message"
 end
 
 function Manager:stop()
