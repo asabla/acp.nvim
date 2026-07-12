@@ -37,14 +37,15 @@ Codex: >lua
   })
 <
 Available mapping fields are add_context, add_context_with_instruction,
-open_context, and open_sessions. Each is false by default or accepts a mapping
-string. See README.md for the complete defaults.
+remove_context, open_context, and open_sessions. Each is false by default or
+accepts a mapping string. See README.md for the complete defaults.
 
 ===============================================================================
 3. COMMANDS                                              *acp-nvim-commands*
 
 :[range]AcpContextAdd             Add line context.
 :[range]AcpContextAddInstruction  Add context with a local instruction.
+:[range]AcpContextRemove          Remove intersecting context.
 :AcpContext                       Open the staging and instruction view.
 :AcpSessions                      Lazily connect and open session discovery.
 

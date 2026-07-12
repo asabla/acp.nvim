@@ -72,6 +72,19 @@ function Store:remove(id)
   return nil, ("unknown context %s"):format(id)
 end
 
+function Store:remove_range(buf, first, last)
+  first, last = math.min(first, last), math.max(first, last)
+  local ids = {}
+  for _, item in ipairs(self.items) do
+    if item.buf == buf then
+      local item_first, item_last = location(item)
+      if item_first <= last and item_last >= first then ids[#ids + 1] = item.id end
+    end
+  end
+  for _, id in ipairs(ids) do self:remove(id) end
+  return #ids
+end
+
 function Store:move(id, offset)
   for index, item in ipairs(self.items) do
     if item.id == id then

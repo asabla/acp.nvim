@@ -117,6 +117,17 @@ test("contexts follow edits, freeze staged content, and preserve unstaged items"
   vim.api.nvim_buf_delete(buf, { force = true })
 end)
 
+test("contexts can be removed from an intersecting source range", function()
+  local Store = require("acp_nvim.context.store")
+  local buf = vim.api.nvim_create_buf(true, false)
+  vim.api.nvim_buf_set_name(buf, vim.fn.tempname() .. ".lua")
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "one", "two", "three", "four" })
+  local store = Store.new(); assert(store:add(buf, 1, 2)); assert(store:add(buf, 4, 4))
+  equal(store:remove_range(buf, 2, 3), 1); equal(#store:list(), 1); equal(store:snapshot(store:list()[1]).text, "four")
+  equal(store:remove_range(buf, 1, 3), 0)
+  vim.api.nvim_buf_delete(buf, { force = true })
+end)
+
 test("prompt construction includes local instructions and diagnostics", function()
   local prompt = assert(require("acp_nvim.context.prompt").build("Refactor", {{
     path = "/tmp/main.lua", start_line = 2, end_line = 3, text = "x\ny",
@@ -324,6 +335,18 @@ test("first-use visual mappings capture the live selection", function()
   vim.ui.input = original_input
   local second = app._state.store:snapshot(app._state.store:list()[2])
   equal({ second.start_line, second.end_line, second.instruction }, { 3, 3, "third-line note" })
+  vim.api.nvim_buf_delete(buf, { force = true }); app._reset()
+end)
+
+test("source-buffer removal mapping deletes intersecting context", function()
+  local app = require("acp_nvim")
+  app.setup({ idle_timeout = 0, mappings = { remove_context = "gD" } })
+  local buf = vim.api.nvim_create_buf(true, false)
+  vim.api.nvim_buf_set_name(buf, vim.fn.tempname() .. ".lua")
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "one", "two", "three" })
+  vim.api.nvim_set_current_buf(buf); app.add_context(buf, 1, 2)
+  vim.api.nvim_win_set_cursor(0, { 2, 0 }); vim.fn.maparg("gD", "n", false, true).callback()
+  equal(#app._state.store:list(), 0)
   vim.api.nvim_buf_delete(buf, { force = true }); app._reset()
 end)
 

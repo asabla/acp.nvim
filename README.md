@@ -43,6 +43,7 @@ require("acp_nvim").setup({
   mappings = {
     add_context = "<leader>aa",
     add_context_with_instruction = "<leader>ai",
+    remove_context = "<leader>ad",
     open_context = "<leader>ac",
     open_sessions = "<leader>as",
   },
@@ -60,6 +61,7 @@ require("acp_nvim").setup({
   mappings = {
     add_context = "<leader>aa",
     add_context_with_instruction = "<leader>ai",
+    remove_context = "<leader>ad",
     open_context = "<leader>ac",
     open_sessions = "<leader>as",
   },
@@ -83,6 +85,7 @@ Defaults:
   mappings = {
     add_context = false,
     add_context_with_instruction = false,
+    remove_context = false,
     open_context = false,
     open_sessions = false,
   },
@@ -112,6 +115,7 @@ contexts remain.
 | --- | --- |
 | `:[range]AcpContextAdd` | Add lines as context |
 | `:[range]AcpContextAddInstruction` | Add lines and prompt for a local note |
+| `:[range]AcpContextRemove` | Remove contexts intersecting these lines |
 | `:AcpContext` | Open the context staging view |
 | `:AcpSessions` | Connect lazily and open the session dashboard |
 

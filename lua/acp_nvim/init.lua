@@ -88,6 +88,13 @@ function M.setup(opts)
         vim.api.nvim_feedkeys(vim.keycode("<Esc>"), "nx", false); M.add_context_with_instruction(buf, first, last)
       end,
     },
+    remove_context = {
+      normal = function() local line = vim.api.nvim_win_get_cursor(0)[1]; M.remove_context(0, line, line) end,
+      visual = function()
+        local buf, first, last = vim.api.nvim_get_current_buf(), visual_range()
+        vim.api.nvim_feedkeys(vim.keycode("<Esc>"), "nx", false); M.remove_context(buf, first, last)
+      end,
+    },
     open_context = { normal = M.open_context, visual = M.open_context },
     open_sessions = { normal = M.open_sessions, visual = M.open_sessions },
   }
@@ -114,6 +121,14 @@ function M.add_context_with_instruction(buf, first, last)
     if input == nil then return end
     local _, err = state.store:add(buf, first, last, input); if err then notify_error(err) end
   end)
+end
+
+function M.remove_context(buf, first, last)
+  local state = ensure(); buf = buf == 0 and vim.api.nvim_get_current_buf() or buf
+  local removed = state.store:remove_range(buf, first, last)
+  if removed == 0 then vim.notify("acp.nvim: no context intersects this range", vim.log.levels.INFO) end
+  require("acp_nvim.ui.context").render(state)
+  return removed
 end
 
 function M.open_context() return require("acp_nvim.ui.context").open(ensure()) end

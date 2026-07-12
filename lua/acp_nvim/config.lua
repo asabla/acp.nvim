@@ -10,6 +10,7 @@ local defaults = {
   mappings = {
     add_context = false,
     add_context_with_instruction = false,
+    remove_context = false,
     open_context = false,
     open_sessions = false,
   },
@@ -37,7 +38,9 @@ function M.resolve(opts)
     return nil, "request_timeout must be a positive number"
   end
   if type(config.mappings) ~= "table" then return nil, "mappings must be a table" end
+  local known_mappings = { add_context = true, add_context_with_instruction = true, remove_context = true, open_context = true, open_sessions = true }
   for name, lhs in pairs(config.mappings) do
+    if not known_mappings[name] then return nil, ("unknown mapping action %q"):format(name) end
     if lhs ~= false and (type(lhs) ~= "string" or lhs == "") then
       return nil, ("mappings.%s must be false or a non-empty string"):format(name)
     end
