@@ -1,5 +1,5 @@
 local Highlights = require("acp_nvim.highlights")
-local M = { name = "acp://context", marker = "--- context preview ---", instruction_start = 5 }
+local M = { name = "acp://context", marker = "--- context preview ---", instruction_start = 6 }
 
 local function capture_draft(state, buf)
   if not vim.api.nvim_buf_is_valid(buf) then return end
@@ -14,15 +14,16 @@ local function capture_draft(state, buf)
   end
 end
 
-function M.render(state)
+function M.render(state, opts)
   local buf = state.context_buf
   if not buf or not vim.api.nvim_buf_is_valid(buf) then return end
-  capture_draft(state, buf)
+  if not (opts and opts.skip_capture) then capture_draft(state, buf) end
   local lines = {
     "# ACP message",
     "# Write the overall instruction below. :write or s sends staged context.",
-    "# Keys: x stage/unstage · a stage all · u unstage all · d remove · J/K reorder · <CR> open · s send",
+    "# Keys: e edit instruction · x stage/unstage · a stage all · u unstage all · d remove · J/K reorder · <CR> open · s send",
     "# [x] staged and included in the next send; [ ] unstaged and retained.",
+    "# Overall instruction:",
   }
   if state.instruction and state.instruction ~= "" then vim.list_extend(lines, vim.split(state.instruction, "\n", { plain = true }))
   else lines[#lines + 1] = "" end
@@ -46,6 +47,7 @@ function M.render(state)
   Highlights.setup(); Highlights.clear(buf)
   Highlights.line(buf, 1, "AcpNvimTitle")
   Highlights.line(buf, 2, "AcpNvimHelp"); Highlights.line(buf, 3, "AcpNvimHelp"); Highlights.line(buf, 4, "AcpNvimHelp")
+  Highlights.line(buf, 5, "AcpNvimMarker")
   for index, line in ipairs(lines) do
     if line == M.marker then Highlights.line(buf, index, "AcpNvimMarker")
     elseif header_lines[index] then
@@ -67,6 +69,7 @@ function M.open(state)
     vim.api.nvim_buf_set_name(buf, M.name)
     vim.bo[buf].buftype = "acwrite"; vim.bo[buf].bufhidden = "hide"; vim.bo[buf].swapfile = false; vim.bo[buf].filetype = "acp-context"
     local function map(lhs, callback, desc) vim.keymap.set("n", lhs, callback, { buffer = buf, silent = true, desc = desc }) end
+    map("e", function() vim.api.nvim_win_set_cursor(0, { M.instruction_start, 0 }); vim.cmd.startinsert() end, "Edit overall instruction")
     map("x", function() capture_draft(state, buf); local id = current_id(state); if id then local item = state.store:get(id); state.store:stage(id, not item.staged); M.render(state) end end, "Stage context")
     map("a", function() capture_draft(state, buf); state.store:stage_all(true); M.render(state) end, "Stage all contexts")
     map("u", function() capture_draft(state, buf); state.store:stage_all(false); M.render(state) end, "Unstage all contexts")

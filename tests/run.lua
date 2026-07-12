@@ -288,27 +288,26 @@ test("e2e: collect two ranges, stage, send, and open transcript", function()
   local context_ui = require("acp_nvim.ui.context")
   local initial_view = table.concat(vim.api.nvim_buf_get_lines(context_buf, 0, -1, false), "\n")
   truthy(initial_view:find("x stage/unstage", 1, true)); truthy(initial_view:find("[ ] unstaged and retained", 1, true))
+  truthy(initial_view:find("Overall instruction:", 1, true)); truthy(type(vim.fn.maparg("e", "n", false, true).callback) == "function")
   truthy(initial_view:find("--- context preview ---", 1, true)); truthy(not initial_view:find("staged context preview", 1, true))
-  for line in pairs(state.context_header_lines) do
-    local id = state.context_line_ids[line]
-    vim.api.nvim_win_set_cursor(0, { line, 0 }); vim.fn.maparg("x", "n", false, true).callback()
-    wait_for(function() return state.store:get(id).staged end, "context was not staged")
-  end
+  vim.fn.maparg("a", "n", false, true).callback()
+  for _, item in ipairs(state.store:list()) do truthy(item.staged, "stage-all left a context unstaged") end
   local staged_view = table.concat(vim.api.nvim_buf_get_lines(context_buf, 0, -1, false), "\n")
   truthy(staged_view:find("[x]", 1, true))
   local view_marks = vim.api.nvim_buf_get_extmarks(context_buf, require("acp_nvim.highlights").namespace, 0, -1, { details = true })
   truthy(#view_marks > 0, "context view has no highlights")
   local source_item = state.store:list()[1]
   local source_mark = vim.api.nvim_buf_get_extmark_by_id(source_buf, require("acp_nvim.context.store").namespace, source_item.extmark, { details = true })
-  equal(source_mark[3].hl_group, "AcpNvimStaged")
-  local marker
-  for index, line in ipairs(vim.api.nvim_buf_get_lines(context_buf, 0, -1, false)) do if line == context_ui.marker then marker = index end end
-  vim.bo[context_buf].modifiable = true
-  vim.api.nvim_buf_set_lines(context_buf, context_ui.instruction_start - 1, marker - 1, false, { "Refactor both values" })
+  equal(source_mark[3].hl_group, nil)
+  truthy(source_mark[3].virt_text[1][1]:find("ACP staged", 1, true))
+  local original_overall_input = vim.ui.input
+  vim.ui.input = function(opts, callback) equal(opts.prompt, "Overall instruction: "); callback("Refactor both values") end
   vim.fn.maparg("s", "n", false, true).callback()
+  vim.ui.input = original_overall_input
   wait_for(function() return #state.store:list() == 0 end, "staged contexts were not consumed")
   truthy(fake_manager.message.prompt:find("Refactor both values", 1, true))
   truthy(fake_manager.message.prompt:find("keep this return shape", 1, true))
+  equal(state.instruction, "")
   equal(vim.api.nvim_buf_get_name(0), "acp://session/s1")
   truthy(table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), "\n"):find("Done", 1, true))
   vim.api.nvim_buf_delete(source_buf, { force = true }); app._reset()

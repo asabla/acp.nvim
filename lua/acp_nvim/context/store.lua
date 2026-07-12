@@ -28,7 +28,6 @@ local function decorate(item)
     id = item.extmark,
     end_row = last - 1,
     end_col = #last_line,
-    hl_group = item.staged and "AcpNvimStaged" or "AcpNvimSource",
     sign_text = item.staged and "✓" or ">",
     sign_hl_group = item.staged and "AcpNvimStaged" or "AcpNvimSource",
     virt_text = { { item.staged and (" ACP staged %d"):format(item.id) or (" ACP context %d"):format(item.id), item.staged and "AcpNvimStaged" or "AcpNvimSource" } },
@@ -47,7 +46,6 @@ function Store:add(buf, first, last, instruction)
   local extmark = vim.api.nvim_buf_set_extmark(buf, namespace, first - 1, 0, {
     end_row = last - 1,
     end_col = #vim.api.nvim_buf_get_lines(buf, last - 1, last, false)[1],
-    hl_group = "AcpNvimSource",
     sign_text = ">",
     sign_hl_group = "DiagnosticInfo",
     virt_text = { { (" ACP context %d"):format(id), "DiagnosticInfo" } },

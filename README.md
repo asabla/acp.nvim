@@ -101,7 +101,8 @@ captures the cursor line; a visual-mode context captures the selected lines.
 2. Add another range with `:AcpContextAddInstruction` and enter its local note.
 3. Open `:AcpContext`.
 4. Stage contexts with `x` or stage all with `a`.
-5. Write the overall instruction above the preview marker.
+5. Press `e` and write the overall instruction above the preview marker, or
+   press `s` with it blank to enter it in a focused prompt.
 6. Press `s` or `:write` to enqueue the frozen message.
 7. Follow the transcript that opens for the target session.
 
@@ -128,6 +129,7 @@ from the generated preview below. The buffer also displays this key legend.
 
 | Key | Action |
 | --- | --- |
+| `e` | Edit the overall instruction |
 | `x` | Toggle the context under the cursor |
 | `a` / `u` | Stage all / unstage all |
 | `d` | Remove context |
@@ -137,8 +139,9 @@ from the generated preview below. The buffer also displays this key legend.
 
 ### Highlights
 
-Source annotations and generated views use highlight groups linked to standard
-colorscheme groups: `AcpNvimTitle`, `AcpNvimHelp`, `AcpNvimMarker`,
+Collected source text is never recolored. Its signs/virtual labels and the
+generated views use highlight groups linked to standard colorscheme groups:
+`AcpNvimTitle`, `AcpNvimHelp`, `AcpNvimMarker`,
 `AcpNvimSource`, `AcpNvimStaged`, `AcpNvimUnstaged`, `AcpNvimCode`,
 `AcpNvimUser`, `AcpNvimAgent`, `AcpNvimStatus`, `AcpNvimActive`, and
 `AcpNvimError`. Override these with `nvim_set_hl()` after setup if desired.

@@ -62,11 +62,14 @@ s       Send; equivalent to writing the acp://context buffer.
 Write the overall instruction above the preview marker. Sending freezes staged
 source and diagnostics. Context is removed only after enqueue succeeds. [ ] is
 unstaged and [x] is staged; the preview contains both states. The buffer shows
-its local key legend above the editable instruction.
+its local key legend above the editable instruction. Sending with a blank
+overall instruction opens a focused input prompt instead of failing.
 
 Views link AcpNvimTitle, AcpNvimHelp, AcpNvimMarker, AcpNvimSource,
 AcpNvimStaged, AcpNvimUnstaged, AcpNvimCode, AcpNvimUser, AcpNvimAgent,
 AcpNvimStatus, AcpNvimActive, and AcpNvimError to standard colorscheme groups.
+Source code itself is not recolored; source signs and virtual labels use these
+groups.
 
 ===============================================================================
 5. SESSIONS                                              *acp-nvim-sessions*
@@ -94,3 +97,6 @@ custom executable paths, inferred Git diffs, review decisions, and rollback are
 not included. See README.md for security notes and all current limitations.
 
 vim:tw=78:ts=8:noet:ft=help:norl:
+x       Toggle staging for the context under the cursor.
+e       Edit the overall instruction.
+x       Toggle staging for the context under the cursor.

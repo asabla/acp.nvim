@@ -60,17 +60,28 @@ function M.setup(opts)
   state.send = function()
     local contexts, freeze_error = state.store:freeze_staged()
     if not contexts then return notify_error(freeze_error) end
-    local prompt, prompt_error = Prompt.build(state.instruction, contexts, vim.fn.getcwd())
-    if not prompt then return notify_error(prompt_error) end
-    state.manager:enqueue({ instruction = state.instruction, prompt = prompt, contexts = contexts }, function(queue_error, session_id)
-      vim.schedule(function()
-        if queue_error then return notify_error(queue_error) end
-        local ids = {}; for _, context in ipairs(contexts) do ids[#ids + 1] = context.id end
-        state.store:consume(ids); state.instruction = ""
-        require("acp_nvim.ui.context").render(state)
-        require("acp_nvim.ui.session").open(state, session_id)
+    local function enqueue()
+      local prompt, prompt_error = Prompt.build(state.instruction, contexts, vim.fn.getcwd())
+      if not prompt then return notify_error(prompt_error) end
+      state.manager:enqueue({ instruction = state.instruction, prompt = prompt, contexts = contexts }, function(queue_error, session_id)
+        vim.schedule(function()
+          if queue_error then return notify_error(queue_error) end
+          local ids = {}; for _, context in ipairs(contexts) do ids[#ids + 1] = context.id end
+          state.store:consume(ids); state.instruction = ""
+          require("acp_nvim.ui.context").render(state, { skip_capture = true })
+          require("acp_nvim.ui.session").open(state, session_id)
+        end)
       end)
-    end)
+    end
+    if state.instruction:match("^%s*$") then
+      vim.ui.input({ prompt = "Overall instruction: " }, function(input)
+        if input == nil then return end
+        if input:match("^%s*$") then return notify_error("an overall instruction is required") end
+        state.instruction = input
+        require("acp_nvim.ui.context").render(state, { skip_capture = true })
+        enqueue()
+      end)
+    else enqueue() end
   end
   M._state = state
   local actions = {
