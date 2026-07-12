@@ -125,5 +125,40 @@ test("prompt construction includes local instructions and diagnostics", function
   truthy(prompt:find("unused local", 1, true)); truthy(prompt:find("x\ny", 1, true))
 end)
 
+test("transcripts collapse tools and join streamed agent text", function()
+  local transcript = require("acp_nvim.sessions.transcript").new()
+  transcript:update({ sessionUpdate = "agent_message_chunk", content = { text = "hel" } })
+  transcript:update({ sessionUpdate = "agent_message_chunk", content = { text = "lo" } })
+  transcript:update({ sessionUpdate = "tool_call", toolCallId = "t1", title = "Reading", status = "in_progress" })
+  transcript:update({ sessionUpdate = "tool_call_update", toolCallId = "t1", status = "completed" })
+  equal(transcript.events[1], { type = "agent", text = "hello" }); equal(transcript.tool_count, 1); equal(transcript:activity(), nil)
+end)
+
+test("session manager reuses a session and applies the configured model", function()
+  local calls, pending_prompt = {}, {}
+  local fake = { state = "disconnected" }
+  function fake:start(cb) self.state = "ready"; cb(); return true end
+  function fake:request(method, params, cb)
+    calls[#calls + 1] = { method = method, params = params }
+    if method == "session/new" then cb(nil, { sessionId = "s1", configOptions = { { id = "model", category = "model" } } })
+    elseif method == "session/set_config_option" then cb(nil, {})
+    elseif method == "session/prompt" then pending_prompt[#pending_prompt + 1] = cb end
+    return #calls
+  end
+  function fake:notify() return true end
+  function fake:stop() self.state = "disconnected"; return true end
+  local config = assert(require("acp_nvim.config").resolve({ model = "openai/gpt-test", idle_timeout = 0 }))
+  local manager = require("acp_nvim.sessions.manager").new(config, { client_factory = function() return fake end })
+  local accepted = {}
+  manager:enqueue({ instruction = "one", prompt = "first" }, function(err, id) equal(err, nil); accepted[#accepted + 1] = id end)
+  manager:enqueue({ instruction = "two", prompt = "second" }, function(err, id) equal(err, nil); accepted[#accepted + 1] = id end)
+  equal(accepted, { "s1", "s1" }); equal(#manager.sessions.s1.queue, 1)
+  equal(calls[2].method, "session/set_config_option"); equal(calls[2].params.value, "openai/gpt-test")
+  pending_prompt[1](nil, { stopReason = "end_turn" })
+  equal(#pending_prompt, 2); equal(manager.sessions.s1.status, "running")
+  pending_prompt[2](nil, { stopReason = "end_turn" }); equal(manager.sessions.s1.status, "idle")
+  manager:stop()
+end)
+
 io.stdout:write(("1..%d\n"):format(count))
 if failures > 0 then vim.cmd("cquit " .. failures) end
