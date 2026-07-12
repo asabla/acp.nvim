@@ -11,7 +11,7 @@ function Manager.new(config, opts)
     config = config, cwd = opts.cwd or vim.fn.getcwd(), client_factory = opts.client_factory,
     client = nil, connecting = false, waiters = {}, sessions = {}, order = {}, reuse_id = nil,
     discovered = {}, discovered_order = {},
-    on_change = opts.on_change, on_permission = opts.on_permission, idle_timer = nil,
+    on_change = opts.on_change, on_permission = opts.on_permission, on_diff = opts.on_diff, idle_timer = nil,
   }, Manager)
 end
 
@@ -163,7 +163,11 @@ end
 
 function Manager:_update(params)
   local session = self.sessions[params.sessionId]
-  if session then session.transcript:update(params); self:_changed() end
+  if session then
+    session.transcript:update(params)
+    for _, content in ipairs((params.update or {}).content or {}) do if content.type == "diff" and self.on_diff then self.on_diff(content) end end
+    self:_changed()
+  end
 end
 
 function Manager:cancel(session_id)

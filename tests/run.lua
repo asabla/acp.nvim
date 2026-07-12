@@ -148,6 +148,46 @@ test("structured harness diffs are retained and rendered", function()
   vim.api.nvim_buf_delete(buf, { force = true })
 end)
 
+test("clean buffers refresh from harness-provided disk changes", function()
+  local path = vim.fn.tempname()
+  vim.fn.writefile({ "old" }, path)
+  local buf = vim.fn.bufadd(path); vim.fn.bufload(buf); vim.bo[buf].modified = false
+  vim.fn.writefile({ "new" }, path)
+  require("acp_nvim.buffers.reconcile").reconcile({ path = path, oldText = "old", newText = "new" })
+  equal(vim.api.nvim_buf_get_lines(buf, 0, -1, false), { "new" }); equal(vim.bo[buf].modified, false)
+  vim.api.nvim_buf_delete(buf, { force = true }); vim.uv.fs_unlink(path)
+end)
+
+test("dirty buffers are preserved when reconciliation is declined", function()
+  local path = vim.fn.tempname()
+  vim.fn.writefile({ "old" }, path)
+  local buf = vim.fn.bufadd(path); vim.fn.bufload(buf)
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "my unsaved edit" }); vim.bo[buf].modified = true
+  vim.fn.writefile({ "agent edit" }, path)
+  local original_select = vim.ui.select
+  vim.ui.select = function(_, _, callback) callback("Keep buffer") end
+  require("acp_nvim.buffers.reconcile").reconcile({ path = path, oldText = "old", newText = "agent edit" })
+  vim.ui.select = original_select
+  equal(vim.api.nvim_buf_get_lines(buf, 0, -1, false), { "my unsaved edit" }); equal(vim.bo[buf].modified, true)
+  vim.api.nvim_buf_delete(buf, { force = true }); vim.uv.fs_unlink(path)
+end)
+
+test("non-overlapping disk and buffer edits merge without overwriting either", function()
+  if vim.fn.executable("git") ~= 1 then return end
+  local path = vim.fn.tempname()
+  vim.fn.writefile({ "one", "middle", "three" }, path)
+  local buf = vim.fn.bufadd(path); vim.fn.bufload(buf)
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "ONE", "middle", "three" }); vim.bo[buf].modified = true
+  vim.fn.writefile({ "one", "middle", "THREE" }, path)
+  local original_select = vim.ui.select
+  vim.ui.select = function(_, _, callback) callback("Merge changes") end
+  require("acp_nvim.buffers.reconcile").reconcile({ path = path, oldText = "one\nmiddle\nthree", newText = "one\nmiddle\nTHREE" })
+  wait_for(function() return vim.deep_equal(vim.api.nvim_buf_get_lines(buf, 0, -1, false), { "ONE", "middle", "THREE" }) end, "three-way merge did not complete")
+  vim.ui.select = original_select
+  equal(vim.bo[buf].modified, true)
+  vim.api.nvim_buf_delete(buf, { force = true }); vim.uv.fs_unlink(path)
+end)
+
 test("session manager reuses a session and applies the configured model", function()
   local calls, pending_prompt = {}, {}
   local fake = { state = "disconnected" }

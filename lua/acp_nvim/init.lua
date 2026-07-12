@@ -16,7 +16,7 @@ function M.setup(opts)
   local config, err = Config.resolve(opts)
   if not config then error("acp.nvim: " .. err, 2) end
   if M._state and M._state.manager then M._state.manager:stop() end
-  local state = { config = config, store = Store.new(), instruction = "", session_bufs = {}, permissions = {} }
+  local state = { config = config, store = Store.new(), instruction = "", session_bufs = {}, permissions = {}, reconciled = {} }
   state.present_permission = function(session_id)
     local pending = state.permissions[session_id]
     if not pending then return vim.notify("acp.nvim: this session has no pending permission", vim.log.levels.INFO) end
@@ -41,6 +41,13 @@ function M.setup(opts)
       state.permissions[params.sessionId] = { params = params, reply = reply }
       if config.permission_presentation == "auto" then vim.schedule(function() state.present_permission(params.sessionId) end)
       else vim.notify("ACP session " .. tostring(params.sessionId) .. " is waiting for permission; press p in its transcript") end
+    end,
+    on_diff = function(diff)
+      local fingerprint = vim.fn.sha256((diff.oldText or "") .. "\0" .. (diff.newText or ""))
+      if state.reconciled[diff.path] ~= fingerprint then
+        state.reconciled[diff.path] = fingerprint
+        require("acp_nvim.buffers.reconcile").reconcile(diff)
+      end
     end,
   })
   state.send = function()
