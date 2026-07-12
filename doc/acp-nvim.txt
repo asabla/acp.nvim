@@ -60,7 +60,13 @@ J/K     Move the context down or up.
 s       Send; equivalent to writing the acp://context buffer.
 
 Write the overall instruction above the preview marker. Sending freezes staged
-source and diagnostics. Context is removed only after enqueue succeeds.
+source and diagnostics. Context is removed only after enqueue succeeds. [ ] is
+unstaged and [x] is staged; the preview contains both states. The buffer shows
+its local key legend above the editable instruction.
+
+Views link AcpNvimTitle, AcpNvimHelp, AcpNvimMarker, AcpNvimSource,
+AcpNvimStaged, AcpNvimUnstaged, AcpNvimCode, AcpNvimUser, AcpNvimAgent,
+AcpNvimStatus, AcpNvimActive, and AcpNvimError to standard colorscheme groups.
 
 ===============================================================================
 5. SESSIONS                                              *acp-nvim-sessions*

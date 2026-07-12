@@ -1,3 +1,4 @@
+local Highlights = require("acp_nvim.highlights")
 local M = {}
 
 function M.render(state, session_id)
@@ -35,6 +36,17 @@ function M.render(state, session_id)
     end
   end
   vim.bo[buf].modifiable = true; vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines); vim.bo[buf].modifiable = false
+  Highlights.setup(); Highlights.clear(buf)
+  for index, line in ipairs(lines) do
+    if index == 1 or line == "## Plan" or line == "## Changes" or line:match("^### ") then Highlights.line(buf, index, "AcpNvimTitle")
+    elseif line == "## You" then Highlights.line(buf, index, "AcpNvimUser")
+    elseif line == "## Agent" then Highlights.line(buf, index, "AcpNvimAgent")
+    elseif line == "## Status" or line:match("^Tool calls:") then Highlights.line(buf, index, "AcpNvimStatus")
+    elseif line:match("^Currently:") then Highlights.line(buf, index, "AcpNvimActive")
+    elseif line:match("^Failed:") or line:match("^Permission required") then Highlights.line(buf, index, "AcpNvimError")
+    elseif line:match("^%+") then Highlights.line(buf, index, "DiffAdd")
+    elseif line:match("^%-") then Highlights.line(buf, index, "DiffDelete") end
+  end
 end
 
 function M.open(state, session_id)

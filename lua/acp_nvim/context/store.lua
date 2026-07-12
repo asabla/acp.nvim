@@ -1,5 +1,6 @@
 local Store = {}
 Store.__index = Store
+local Highlights = require("acp_nvim.highlights")
 
 local namespace = vim.api.nvim_create_namespace("acp.nvim.context")
 
@@ -15,7 +16,24 @@ local function location(item)
 end
 
 function Store.new()
+  Highlights.setup()
   return setmetatable({ items = {}, next_id = 1 }, Store)
+end
+
+local function decorate(item)
+  if not vim.api.nvim_buf_is_valid(item.buf) then return end
+  local first, last = location(item)
+  local last_line = vim.api.nvim_buf_get_lines(item.buf, last - 1, last, false)[1] or ""
+  vim.api.nvim_buf_set_extmark(item.buf, namespace, first - 1, 0, {
+    id = item.extmark,
+    end_row = last - 1,
+    end_col = #last_line,
+    hl_group = item.staged and "AcpNvimStaged" or "AcpNvimSource",
+    sign_text = item.staged and "✓" or ">",
+    sign_hl_group = item.staged and "AcpNvimStaged" or "AcpNvimSource",
+    virt_text = { { item.staged and (" ACP staged %d"):format(item.id) or (" ACP context %d"):format(item.id), item.staged and "AcpNvimStaged" or "AcpNvimSource" } },
+    virt_text_pos = "eol",
+  })
 end
 
 function Store:add(buf, first, last, instruction)
@@ -29,7 +47,7 @@ function Store:add(buf, first, last, instruction)
   local extmark = vim.api.nvim_buf_set_extmark(buf, namespace, first - 1, 0, {
     end_row = last - 1,
     end_col = #vim.api.nvim_buf_get_lines(buf, last - 1, last, false)[1],
-    hl_group = "Visual",
+    hl_group = "AcpNvimSource",
     sign_text = ">",
     sign_hl_group = "DiagnosticInfo",
     virt_text = { { (" ACP context %d"):format(id), "DiagnosticInfo" } },
@@ -41,6 +59,7 @@ function Store:add(buf, first, last, instruction)
     changedtick = vim.api.nvim_buf_get_changedtick(buf),
   }
   self.items[#self.items + 1] = item
+  decorate(item)
   return item
 end
 
@@ -54,11 +73,12 @@ function Store:stage(id, value)
   local item = self:get(id)
   if not item then return nil, ("unknown context %s"):format(id) end
   item.staged = value == nil and true or value
+  decorate(item)
   return true
 end
 
 function Store:stage_all(value)
-  for _, item in ipairs(self.items) do item.staged = value == nil and true or value end
+  for _, item in ipairs(self.items) do item.staged = value == nil and true or value; decorate(item) end
 end
 
 function Store:remove(id)

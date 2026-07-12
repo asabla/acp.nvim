@@ -1,11 +1,12 @@
-local M = { name = "acp://context", marker = "--- staged context preview ---" }
+local Highlights = require("acp_nvim.highlights")
+local M = { name = "acp://context", marker = "--- context preview ---", instruction_start = 5 }
 
 local function capture_draft(state, buf)
   if not vim.api.nvim_buf_is_valid(buf) then return end
   local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
   for index, line in ipairs(lines) do
     if line == M.marker then
-      local draft = vim.list_slice(lines, 3, index - 1)
+      local draft = vim.list_slice(lines, M.instruction_start, index - 1)
       while draft[#draft] == "" do table.remove(draft) end
       state.instruction = table.concat(draft, "\n")
       return
@@ -17,24 +18,40 @@ function M.render(state)
   local buf = state.context_buf
   if not buf or not vim.api.nvim_buf_is_valid(buf) then return end
   capture_draft(state, buf)
-  local lines = { "# ACP message", "# Write the overall instruction below. :write or s sends staged context." }
+  local lines = {
+    "# ACP message",
+    "# Write the overall instruction below. :write or s sends staged context.",
+    "# Keys: x stage/unstage · a stage all · u unstage all · d remove · J/K reorder · <CR> open · s send",
+    "# [x] staged and included in the next send; [ ] unstaged and retained.",
+  }
   if state.instruction and state.instruction ~= "" then vim.list_extend(lines, vim.split(state.instruction, "\n", { plain = true }))
   else lines[#lines + 1] = "" end
   lines[#lines + 1] = M.marker
-  local line_ids = {}
+  local line_ids, header_lines = {}, {}
   if #state.store:list() == 0 then lines[#lines + 1] = "(no context collected)" end
   for _, item in ipairs(state.store:list()) do
     local snapshot = assert(state.store:snapshot(item))
     local mark = item.staged and "[x]" or "[ ]"
     local note = item.instruction and (" — " .. item.instruction) or ""
     lines[#lines + 1] = ("%s %d  %s:%d-%d%s"):format(mark, item.id, vim.fn.fnamemodify(item.path, ":."), snapshot.start_line, snapshot.end_line, note)
-    line_ids[#lines] = item.id
-    for _, source_line in ipairs(vim.split(snapshot.text, "\n", { plain = true })) do lines[#lines + 1] = "    " .. source_line end
+    line_ids[#lines], header_lines[#lines] = item.id, true
+    for _, source_line in ipairs(vim.split(snapshot.text, "\n", { plain = true })) do
+      lines[#lines + 1] = "    " .. source_line; line_ids[#lines] = item.id
+    end
   end
   vim.bo[buf].modifiable = true
   vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
   vim.bo[buf].modifiable = true; vim.bo[buf].modified = false
-  state.context_line_ids = line_ids
+  state.context_line_ids, state.context_header_lines = line_ids, header_lines
+  Highlights.setup(); Highlights.clear(buf)
+  Highlights.line(buf, 1, "AcpNvimTitle")
+  Highlights.line(buf, 2, "AcpNvimHelp"); Highlights.line(buf, 3, "AcpNvimHelp"); Highlights.line(buf, 4, "AcpNvimHelp")
+  for index, line in ipairs(lines) do
+    if line == M.marker then Highlights.line(buf, index, "AcpNvimMarker")
+    elseif header_lines[index] then
+      local item = state.store:get(line_ids[index]); Highlights.line(buf, index, item.staged and "AcpNvimStaged" or "AcpNvimUnstaged")
+    elseif line:sub(1, 4) == "    " then Highlights.line(buf, index, "AcpNvimCode") end
+  end
 end
 
 local function current_id(state)

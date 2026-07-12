@@ -1,3 +1,4 @@
+local Highlights = require("acp_nvim.highlights")
 local M = {}
 
 function M.render(state)
@@ -18,6 +19,12 @@ function M.render(state)
   end
   if #state.manager.order == 0 and #(state.manager.discovered_order or {}) == 0 then lines[#lines + 1] = "(no sessions reported)" end
   vim.bo[buf].modifiable = true; vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines); vim.bo[buf].modifiable = false
+  Highlights.setup(); Highlights.clear(buf); Highlights.line(buf, 1, "AcpNvimTitle")
+  for index, line in ipairs(lines) do
+    if line:match("^running") then Highlights.line(buf, index, "AcpNvimActive")
+    elseif line:match("^idle") then Highlights.line(buf, index, "AcpNvimStaged")
+    elseif line:match("^available") then Highlights.line(buf, index, "AcpNvimUnstaged") end
+  end
 end
 
 function M.open(state)

@@ -158,6 +158,20 @@ test("structured harness diffs are retained and rendered", function()
   require("acp_nvim.ui.session").render(state, "s")
   local rendered = table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "\n")
   truthy(rendered:find("## Changes", 1, true)); truthy(rendered:find("+new", 1, true)); truthy(rendered:find("Change the file", 1, true))
+  truthy(#vim.api.nvim_buf_get_extmarks(buf, require("acp_nvim.highlights").namespace, 0, -1, { details = true }) > 0, "session view has no highlights")
+  vim.api.nvim_buf_delete(buf, { force = true })
+end)
+
+test("session dashboard highlights titles and statuses", function()
+  local buf = vim.api.nvim_create_buf(false, true)
+  local state = {
+    dashboard_buf = buf, config = { harness = "opencode" },
+    manager = { order = { "running-session", "idle-session" }, discovered_order = { "available-session" },
+      sessions = { ["running-session"] = { status = "running" }, ["idle-session"] = { status = "idle" } },
+      discovered = { ["available-session"] = { title = "History" } } },
+  }
+  require("acp_nvim.ui.dashboard").render(state)
+  truthy(#vim.api.nvim_buf_get_extmarks(buf, require("acp_nvim.highlights").namespace, 0, -1, { details = true }) >= 4)
   vim.api.nvim_buf_delete(buf, { force = true })
 end)
 
@@ -272,14 +286,25 @@ test("e2e: collect two ranges, stage, send, and open transcript", function()
 
   local context_buf = app.open_context()
   local context_ui = require("acp_nvim.ui.context")
-  for line, id in pairs(state.context_line_ids) do
+  local initial_view = table.concat(vim.api.nvim_buf_get_lines(context_buf, 0, -1, false), "\n")
+  truthy(initial_view:find("x stage/unstage", 1, true)); truthy(initial_view:find("[ ] unstaged and retained", 1, true))
+  truthy(initial_view:find("--- context preview ---", 1, true)); truthy(not initial_view:find("staged context preview", 1, true))
+  for line in pairs(state.context_header_lines) do
+    local id = state.context_line_ids[line]
     vim.api.nvim_win_set_cursor(0, { line, 0 }); vim.fn.maparg("x", "n", false, true).callback()
     wait_for(function() return state.store:get(id).staged end, "context was not staged")
   end
+  local staged_view = table.concat(vim.api.nvim_buf_get_lines(context_buf, 0, -1, false), "\n")
+  truthy(staged_view:find("[x]", 1, true))
+  local view_marks = vim.api.nvim_buf_get_extmarks(context_buf, require("acp_nvim.highlights").namespace, 0, -1, { details = true })
+  truthy(#view_marks > 0, "context view has no highlights")
+  local source_item = state.store:list()[1]
+  local source_mark = vim.api.nvim_buf_get_extmark_by_id(source_buf, require("acp_nvim.context.store").namespace, source_item.extmark, { details = true })
+  equal(source_mark[3].hl_group, "AcpNvimStaged")
   local marker
   for index, line in ipairs(vim.api.nvim_buf_get_lines(context_buf, 0, -1, false)) do if line == context_ui.marker then marker = index end end
   vim.bo[context_buf].modifiable = true
-  vim.api.nvim_buf_set_lines(context_buf, 2, marker - 1, false, { "Refactor both values" })
+  vim.api.nvim_buf_set_lines(context_buf, context_ui.instruction_start - 1, marker - 1, false, { "Refactor both values" })
   vim.fn.maparg("s", "n", false, true).callback()
   wait_for(function() return #state.store:list() == 0 end, "staged contexts were not consumed")
   truthy(fake_manager.message.prompt:find("Refactor both values", 1, true))
@@ -287,6 +312,21 @@ test("e2e: collect two ranges, stage, send, and open transcript", function()
   equal(vim.api.nvim_buf_get_name(0), "acp://session/s1")
   truthy(table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), "\n"):find("Done", 1, true))
   vim.api.nvim_buf_delete(source_buf, { force = true }); app._reset()
+end)
+
+test("context actions resolve from source preview lines", function()
+  local app = require("acp_nvim")
+  app.setup({ idle_timeout = 0 })
+  local buf = vim.api.nvim_create_buf(true, false)
+  vim.api.nvim_buf_set_name(buf, vim.fn.tempname() .. ".lua")
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "one", "two" })
+  vim.api.nvim_set_current_buf(buf); app.add_context(buf, 1, 2)
+  local context_buf = app.open_context(); local preview_line
+  for line, id in pairs(app._state.context_line_ids) do if id == 1 and not app._state.context_header_lines[line] then preview_line = line; break end end
+  truthy(preview_line, "source preview line was not associated with its context")
+  vim.api.nvim_win_set_cursor(0, { preview_line, 0 }); vim.fn.maparg("x", "n", false, true).callback()
+  equal(app._state.store:get(1).staged, true)
+  vim.api.nvim_buf_delete(context_buf, { force = true }); vim.api.nvim_buf_delete(buf, { force = true }); app._reset()
 end)
 
 test("notification permission policy waits for an explicit session action", function()

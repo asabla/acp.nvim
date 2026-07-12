@@ -121,6 +121,11 @@ contexts remain.
 
 ### Context buffer
 
+The preview contains every collected context. `[ ]` means the context is
+unstaged and will not be sent; `[x]` means it is staged for the next message.
+The `context preview` marker separates the editable overall instruction above
+from the generated preview below. The buffer also displays this key legend.
+
 | Key | Action |
 | --- | --- |
 | `x` | Toggle the context under the cursor |
@@ -129,6 +134,14 @@ contexts remain.
 | `J` / `K` | Move context down / up |
 | `<CR>` | Open its source |
 | `s` or `:write` | Send staged context |
+
+### Highlights
+
+Source annotations and generated views use highlight groups linked to standard
+colorscheme groups: `AcpNvimTitle`, `AcpNvimHelp`, `AcpNvimMarker`,
+`AcpNvimSource`, `AcpNvimStaged`, `AcpNvimUnstaged`, `AcpNvimCode`,
+`AcpNvimUser`, `AcpNvimAgent`, `AcpNvimStatus`, `AcpNvimActive`, and
+`AcpNvimError`. Override these with `nvim_set_hl()` after setup if desired.
 
 ### Session buffers
 
