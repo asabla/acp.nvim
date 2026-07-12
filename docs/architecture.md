@@ -42,7 +42,7 @@ config
   defaults, validation, harness/model/session/permission/keymap settings
 
 harnesses
-  codex, claudecode, and opencode built-in launch definitions
+  codex and opencode built-in launch definitions
 
 transport/process
   vim.system lifecycle, stdin, stdout, stderr, exit

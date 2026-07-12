@@ -142,7 +142,7 @@ executable checks; and optional sensitive debug logs below `stdpath("state")`.
 
 The intended first-release configuration includes:
 
-- harness identifier: `codex`, `claudecode`, or `opencode`;
+- harness identifier: `codex` or `opencode`;
 - model identifier as a string;
 - default session reuse policy;
 - permission presentation policy;
@@ -161,3 +161,5 @@ This is a clean implementation, not a migration. The old commands,
 configuration, persistence format, buffer names, compatibility aliases, task
 state machine, review decisions, change tracker, and revert system are not part
 of the new public contract.
+
+Claude Code support is deferred until after the first release.

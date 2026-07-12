@@ -1,7 +1,6 @@
 local definitions = {
   opencode = { command = { "opencode", "acp" }, title = "OpenCode" },
   codex = { command = { "codex-acp" }, title = "Codex" },
-  claudecode = { command = { "claude-agent-acp" }, title = "Claude Code" },
 }
 
 local M = {}
