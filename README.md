@@ -30,6 +30,12 @@ The selected harness executable must be on `$PATH`:
 Run `:checkhealth acp_nvim` to verify Neovim and the selected executable.
 Harness processes are not started by `setup()`.
 
+The native views have no dependencies. To use the optional Telescope backend,
+also install [nvim-telescope/telescope.nvim](https://github.com/nvim-telescope/telescope.nvim)
+and its required dependencies with
+your package manager. acp.nvim does not call `telescope.setup()` or pin a
+Telescope version; select a Telescope release compatible with your Neovim.
+
 ## Configuration
 
 OpenCode example:
@@ -86,6 +92,10 @@ Defaults:
     width = 80,
     max_height = 0.8, -- fraction of editor height; values above 1 are rows
   },
+  ui = {
+    backend = "native", -- "native" or "telescope"
+    telescope = {},     -- options forwarded to both ACP pickers
+  },
   mappings = {
     add_context = false,
     add_context_with_instruction = false,
@@ -105,6 +115,43 @@ grow the height up to `input.max_height`. Press `<C-s>` or `:write` to submit;
 press `<C-c>` or `q` in normal mode to cancel. The defaults are 80 columns and
 80% of the available editor height. Set `max_height` above `1` to use an exact
 row limit instead of a fraction.
+
+### Telescope views
+
+Enable the optional picker mode with:
+
+```lua
+require("acp_nvim").setup({
+  ui = {
+    backend = "telescope",
+    telescope = {
+      layout_strategy = "horizontal",
+      layout_config = { width = 0.9, height = 0.8 },
+    },
+  },
+})
+```
+
+`ui.telescope` is passed to both custom pickers, so normal Telescope layout,
+sorting, and appearance options apply. Telescope is required only when one of
+these views is opened. `:checkhealth acp_nvim` reports a configured but missing
+installation.
+
+The context picker previews the overall instruction, local note, location, and
+selected source. Its actions are:
+
+| Mode | Key | Action |
+| --- | --- | --- |
+| Insert/normal | `<Tab>` | Stage or unstage context |
+| Insert | `<C-e>` / `<C-s>` | Edit overall instruction / send staged context |
+| Normal | `x`, `a`, `u` | Toggle, stage all, unstage all |
+| Normal | `d`, `J`, `K` | Remove, move down, move up |
+| Normal | `e`, `s`, `<CR>` | Edit instruction, send, open source |
+
+The session picker previews attached transcripts and refreshes statuses while
+open. `<CR>` opens an attached session or loads a discovered historical one.
+Session transcript buffers remain native so cancellation and permission actions
+keep their normal buffer-local behavior.
 
 ## Workflow
 

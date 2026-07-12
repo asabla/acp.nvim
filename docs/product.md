@@ -147,6 +147,8 @@ The intended first-release configuration includes:
 - default session reuse policy;
 - permission presentation policy;
 - keymaps.
+- overview backend: dependency-free native buffers or optional Telescope
+  pickers.
 
 The plugin owns built-in launch definitions. Custom executable paths and wrapper
 commands are deferred until a demonstrated need exists.

@@ -45,6 +45,11 @@ default input.width is 80 columns and input.max_height is 0.8, meaning 80% of
 the available editor height. A max_height above 1 is interpreted as rows.
 <C-s> or :write submits; <C-c> or normal-mode q cancels.
 
+Views use ui.backend="native" by default. Set ui.backend="telescope" to use
+optional Telescope pickers for context and session overviews. Telescope is
+loaded only when a view opens and must be installed separately. ui.telescope
+is forwarded as picker options. acp.nvim does not configure Telescope itself.
+
 ===============================================================================
 3. COMMANDS                                              *acp-nvim-commands*
 
@@ -63,6 +68,11 @@ d       Remove the context under the cursor.
 J/K     Move the context down or up.
 <CR>    Open the source range.
 s       Send; equivalent to writing the acp://context buffer.
+
+In Telescope context mode, <Tab> toggles staging in insert or normal mode.
+Insert-mode <C-e>/<C-s> edit the overall instruction or send. Normal-mode
+x/a/u toggle, stage all, or unstage all; d removes; J/K reorder; e edits; s
+sends; and <CR> opens the source.
 
 Write the overall instruction above the preview marker. Sending freezes staged
 source and diagnostics. Context is removed only after enqueue succeeds. [ ] is
@@ -93,6 +103,10 @@ Session transcripts show messages, plans, current activity, failures, tool
 count, permissions, and harness-provided diffs. Press c to cancel an active
 prompt, q to cancel the next queued message, and p to answer a pending
 notification-mode permission.
+
+The Telescope session picker previews attached transcripts, refreshes live
+status, and uses <CR> to open or load a session. Session detail remains a native
+buffer with the actions above.
 
 Session discovery and loading are capability-gated. No provider-specific
 history fallback is used.

@@ -80,6 +80,12 @@ ui/dashboard
 ui/session
   concise transcript and queue detail
 
+ui/backend
+  native or optional Telescope overview routing
+
+ui/telescope
+  lazy custom pickers over normalized context and session state
+
 buffers/reconcile
   disk-authoritative refresh and explicit handling of unsaved buffers
 
