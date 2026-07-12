@@ -138,6 +138,23 @@ sorting, and appearance options apply. Telescope is required only when one of
 these views is opened. `:checkhealth acp_nvim` reports a configured but missing
 installation.
 
+For a vertical layout, use strategy-valid options without a horizontal-only
+`preview_width`:
+
+```lua
+ui = {
+  backend = "telescope",
+  telescope = {
+    layout_strategy = "vertical",
+    layout_config = {
+      width = 0.9,
+      height = 0.9,
+      prompt_position = "top",
+    },
+  },
+}
+```
+
 The context picker previews the overall instruction, local note, location, and
 selected source. Its actions are:
 

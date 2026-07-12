@@ -36,7 +36,11 @@ local function picker_options(state, title)
     prompt_title = title,
     sorting_strategy = "ascending",
     layout_strategy = "horizontal",
-    layout_config = { width = 0.9, height = 0.8, preview_width = 0.6 },
+    layout_config = {
+      width = 0.9,
+      height = 0.8,
+      horizontal = { preview_width = 0.6 },
+    },
   }, vim.deepcopy(state.config.ui.telescope))
 end
 

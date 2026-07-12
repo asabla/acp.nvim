@@ -312,6 +312,8 @@ test("telescope context and session pickers project state and invoke actions", f
     local Backend = require("acp_nvim.ui.backend")
     local context_picker = assert(Backend.open_context(state))
     equal(context_picker.opts.layout_strategy, "vertical")
+    equal(context_picker.opts.layout_config.preview_width, nil)
+    equal(context_picker.opts.layout_config.horizontal.preview_width, 0.6)
     selected = context_picker.spec.finder.entry_maker(context)
     context_picker.maps["n:x"](); equal(context.staged, true); truthy(context_picker.refreshes > 0)
     local preview_buf = vim.api.nvim_create_buf(false, true)
@@ -339,6 +341,7 @@ test("telescope context and session pickers project state and invoke actions", f
     state.manager = manager
     local session_picker = assert(Backend.open_sessions(state, "/tmp/project"))
     equal(state.dashboard_workspace, "/tmp/project")
+    equal(session_picker.opts.layout_config.preview_width, nil)
     local entries = session_picker.spec.finder.results
     selected = session_picker.spec.finder.entry_maker(entries[1])
     preview_buf = vim.api.nvim_create_buf(false, true)
