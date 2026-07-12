@@ -10,6 +10,7 @@ function Manager.new(config, opts)
   return setmetatable({
     config = config, cwd = opts.cwd or vim.fn.getcwd(), client_factory = opts.client_factory,
     client = nil, connecting = false, waiters = {}, sessions = {}, order = {}, reuse_id = nil,
+    discovered = {}, discovered_order = {},
     on_change = opts.on_change, on_permission = opts.on_permission, idle_timer = nil,
   }, Manager)
 end
@@ -112,6 +113,52 @@ end
 
 function Manager:connect(callback)
   self:_ensure_client(function(err) if callback then callback(err) end end)
+end
+
+function Manager:discover(callback)
+  self:_ensure_client(function(connection_error)
+    if connection_error then return callback(connection_error) end
+    local session_capabilities = self.client.capabilities.sessionCapabilities
+    if type(session_capabilities) ~= "table" or session_capabilities.list == nil then
+      self.discovered, self.discovered_order = {}, {}; self:_changed(); return callback(nil, {})
+    end
+    local found, order = {}, {}
+    local function page(cursor)
+      local params = { cwd = vim.fn.fnamemodify(self.cwd, ":p") }
+      if cursor then params.cursor = cursor end
+      self.client:request("session/list", params, function(err, result)
+        if err then return callback(err.message) end
+        for _, info in ipairs(result.sessions or {}) do
+          if not found[info.sessionId] then order[#order + 1] = info.sessionId end
+          found[info.sessionId] = info
+        end
+        if result.nextCursor then page(result.nextCursor)
+        else self.discovered, self.discovered_order = found, order; self:_changed(); callback(nil, found) end
+      end)
+    end
+    page(nil)
+  end)
+end
+
+function Manager:attach(session_id, callback)
+  self:_ensure_client(function(connection_error)
+    if connection_error then return callback(connection_error) end
+    if self.sessions[session_id] then return callback(nil, self.sessions[session_id]) end
+    if not self.client.capabilities.loadSession then return callback("harness does not support loading sessions") end
+    local info = self.discovered[session_id]
+    if not info then return callback("session is not in the discovered session list") end
+    local session = { id = session_id, status = "loading", queue = {}, transcript = Transcript.new(), info = info }
+    self.sessions[session_id] = session; self.order[#self.order + 1] = session_id; self:_changed()
+    self.client:request("session/load", { sessionId = session_id, cwd = info.cwd or self.cwd, mcpServers = {} }, function(err, result)
+      if err then
+        self.sessions[session_id] = nil
+        for index, id in ipairs(self.order) do if id == session_id then table.remove(self.order, index); break end end
+        self:_changed(); return callback(err.message)
+      end
+      session.status = "idle"; session.config_options = result and result.configOptions or {}; self.reuse_id = session_id
+      self:_changed(); callback(nil, session)
+    end, { timeout = 0 })
+  end)
 end
 
 function Manager:_update(params)

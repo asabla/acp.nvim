@@ -12,12 +12,12 @@ end
 function Transcript:update(payload)
   local update = payload.update or payload
   local kind = update.sessionUpdate or update.type
-  if kind == "agent_message_chunk" or kind == "agent_thought_chunk" then
+  if kind == "agent_message_chunk" or kind == "agent_thought_chunk" or kind == "user_message_chunk" then
     local text = update.content and update.content.text or ""
-    local event_type = kind == "agent_message_chunk" and "agent" or "thought"
+    local event_type = kind == "agent_message_chunk" and "agent" or (kind == "user_message_chunk" and "user" or "thought")
     local last = self.events[#self.events]
-    if last and last.type == event_type then last.text = last.text .. text
-    else self.events[#self.events + 1] = { type = event_type, text = text } end
+    if last and last.type == event_type and last.message_id == update.messageId then last.text = last.text .. text
+    else self.events[#self.events + 1] = { type = event_type, text = text, message_id = update.messageId } end
   elseif kind == "tool_call" then
     local id = update.toolCallId
     if not self.tools[id] then
@@ -33,6 +33,8 @@ function Transcript:update(payload)
     end
   elseif kind == "plan" then
     self.plan = update.entries or update.plan or {}
+  elseif kind == "session_info_update" then
+    self.info = vim.tbl_extend("force", self.info or {}, update)
   elseif kind then
     self.events[#self.events + 1] = { type = "status", text = tostring(kind) }
   end
