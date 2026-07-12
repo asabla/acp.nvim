@@ -5,7 +5,10 @@ function M.render(state, session_id)
   local session = state.manager.sessions[session_id]
   local buf = state.session_bufs[session_id]
   if not session or not buf or not vim.api.nvim_buf_is_valid(buf) then return end
-  local lines = { ("# ACP session %s [%s]"):format(session.id, session.status), "" }
+  local lines = { ("# ACP session %s [%s]"):format(session.id, session.status) }
+  if session.cwd then lines[#lines + 1] = "# Workspace: " .. session.cwd end
+  if session.connection_state then lines[#lines + 1] = "# Connection: " .. session.connection_state end
+  lines[#lines + 1] = ""
   if #(session.queue or {}) > 0 then lines[#lines + 1] = ("Queued messages: %d (q cancels the next)"):format(#session.queue); lines[#lines + 1] = "" end
   for _, event in ipairs(session.transcript.events) do
     if event.type == "user" or event.type == "agent" or event.type == "status" then
@@ -39,6 +42,7 @@ function M.render(state, session_id)
   Highlights.setup(); Highlights.clear(buf)
   for index, line in ipairs(lines) do
     if index == 1 or line == "## Plan" or line == "## Changes" or line:match("^### ") then Highlights.line(buf, index, "AcpNvimTitle")
+    elseif line:match("^# Workspace:") or line:match("^# Connection:") then Highlights.line(buf, index, "AcpNvimHelp")
     elseif line == "## You" then Highlights.line(buf, index, "AcpNvimUser")
     elseif line == "## Agent" then Highlights.line(buf, index, "AcpNvimAgent")
     elseif line == "## Status" or line:match("^Tool calls:") then Highlights.line(buf, index, "AcpNvimStatus")

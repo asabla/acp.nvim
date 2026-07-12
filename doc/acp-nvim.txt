@@ -90,6 +90,11 @@ notification-mode permission.
 Session discovery and loading are capability-gated. No provider-specific
 history fallback is used.
 
+Idle disconnect marks known sessions detached without forgetting workspace
+reuse. The next message reattaches with session/resume, falling back to
+session/load with idempotent transcript replay. Unsupported continuity fails
+explicitly instead of silently replacing the session.
+
 ===============================================================================
 6. HEALTH AND LIMITATIONS                                  *acp-nvim-health*
 

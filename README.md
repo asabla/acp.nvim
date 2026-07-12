@@ -179,6 +179,13 @@ ambiguous working directory.
 State collected by the plugin is memory-only. Harness-provided session history
 can be rediscovered after reconnecting; local context and queues cannot.
 
+Idle disconnect preserves local session identity and marks sessions detached.
+Before another queued message is sent, the plugin uses negotiated
+`session/resume`; if unavailable it uses `session/load` and deduplicates replayed
+messages and tools by ACP identity. If neither capability exists, continuity is
+refused with an actionable error rather than silently creating a replacement
+session.
+
 ## Buffer safety
 
 The harness edits files on disk. When a structured ACP diff matches disk state,

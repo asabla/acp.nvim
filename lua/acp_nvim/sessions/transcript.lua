@@ -2,11 +2,46 @@ local Transcript = {}
 Transcript.__index = Transcript
 
 function Transcript.new()
-  return setmetatable({ events = {}, tools = {}, tool_order = {}, plan = nil, tool_count = 0, diffs = {}, diff_order = {} }, Transcript)
+  return setmetatable({
+    events = {}, message_events = {}, status_seen = {}, tools = {}, tool_order = {},
+    plan = nil, tool_count = 0, diffs = {}, diff_order = {}, replay = nil,
+  }, Transcript)
 end
 
 function Transcript:add_user(text)
   self.events[#self.events + 1] = { type = "user", text = text }
+end
+
+local reusable_event
+
+function Transcript:begin_replay()
+  self.replay = { messages = {}, order = {}, anonymous = {}, claimed = {} }
+end
+
+function Transcript:end_replay()
+  local replay = self.replay
+  if not replay then return end
+  for _, id in ipairs(replay.order) do
+    local record = replay.messages[id]
+    record.event.text = record.text
+    record.event.message_id = id
+    self.message_events[id] = record.event
+  end
+  for _, record in ipairs(replay.anonymous) do
+    local event = reusable_event(self, record.type, record.text)
+    if event then event.text = record.text
+    else self.events[#self.events + 1] = { type = record.type, text = record.text } end
+  end
+  self.replay = nil
+end
+
+reusable_event = function(transcript, event_type, text)
+  local replay = transcript.replay
+  for _, event in ipairs(transcript.events) do
+    if not event.message_id and not replay.claimed[event] and event.type == event_type then
+      if event.text == text or text:sub(1, #event.text) == event.text then replay.claimed[event] = true; return event end
+    end
+  end
 end
 
 function Transcript:update(payload)
@@ -15,9 +50,30 @@ function Transcript:update(payload)
   if kind == "agent_message_chunk" or kind == "agent_thought_chunk" or kind == "user_message_chunk" then
     local text = update.content and update.content.text or ""
     local event_type = kind == "agent_message_chunk" and "agent" or (kind == "user_message_chunk" and "user" or "thought")
-    local last = self.events[#self.events]
-    if last and last.type == event_type and last.message_id == update.messageId then last.text = last.text .. text
-    else self.events[#self.events + 1] = { type = event_type, text = text, message_id = update.messageId } end
+    if self.replay and not update.messageId then
+      local last = self.replay.anonymous[#self.replay.anonymous]
+      if last and last.type == event_type then last.text = last.text .. text
+      else self.replay.anonymous[#self.replay.anonymous + 1] = { type = event_type, text = text } end
+    elseif self.replay and update.messageId then
+      local record = self.replay.messages[update.messageId]
+      if not record then
+        local event = self.message_events[update.messageId] or reusable_event(self, event_type, text)
+        if not event then event = { type = event_type, text = "", message_id = update.messageId }; self.events[#self.events + 1] = event end
+        record = { event = event, text = "" }; self.replay.messages[update.messageId] = record
+        self.replay.order[#self.replay.order + 1] = update.messageId
+      end
+      record.text = record.text .. text
+    elseif update.messageId and self.message_events[update.messageId] then
+      self.message_events[update.messageId].text = self.message_events[update.messageId].text .. text
+    else
+      local last = self.events[#self.events]
+      if last and last.type == event_type and last.message_id == update.messageId then last.text = last.text .. text
+      else
+        local event = { type = event_type, text = text, message_id = update.messageId }
+        self.events[#self.events + 1] = event
+        if update.messageId then self.message_events[update.messageId] = event end
+      end
+    end
   elseif kind == "tool_call" then
     local id = update.toolCallId
     if not self.tools[id] then
@@ -35,8 +91,8 @@ function Transcript:update(payload)
     self.plan = update.entries or update.plan or {}
   elseif kind == "session_info_update" then
     self.info = vim.tbl_extend("force", self.info or {}, update)
-  elseif kind then
-    self.events[#self.events + 1] = { type = "status", text = tostring(kind) }
+  elseif kind and not self.status_seen[kind] then
+    self.status_seen[kind] = true; self.events[#self.events + 1] = { type = "status", text = tostring(kind) }
   end
   if kind == "tool_call" or kind == "tool_call_update" then
     for _, content in ipairs(update.content or {}) do

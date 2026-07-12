@@ -146,6 +146,39 @@ test("transcripts collapse tools and join streamed agent text", function()
   equal(transcript.events[1], { type = "agent", text = "hello" }); equal(transcript.tool_count, 1); equal(transcript:activity(), nil)
 end)
 
+test("transcript replay replaces identified history without duplicates", function()
+  local transcript = require("acp_nvim.sessions.transcript").new()
+  transcript:add_user("Do the work")
+  transcript:update({ sessionUpdate = "agent_message_chunk", messageId = "agent-1", content = { text = "hello" } })
+  transcript:update({ sessionUpdate = "tool_call", toolCallId = "tool-1", title = "Read", status = "completed" })
+  transcript:begin_replay()
+  transcript:update({ sessionUpdate = "user_message_chunk", messageId = "user-1", content = { text = "Do the work\n\nProject context" } })
+  transcript:update({ sessionUpdate = "agent_message_chunk", messageId = "agent-1", content = { text = "hel" } })
+  transcript:update({ sessionUpdate = "agent_message_chunk", messageId = "agent-1", content = { text = "lo" } })
+  transcript:update({ sessionUpdate = "tool_call", toolCallId = "tool-1", title = "Read", status = "completed" })
+  transcript:update({ sessionUpdate = "available_commands_update" })
+  transcript:update({ sessionUpdate = "available_commands_update" })
+  transcript:end_replay()
+  equal(#transcript.events, 3)
+  equal(transcript.events[1].text, "Do the work\n\nProject context")
+  equal(transcript.message_events["agent-1"].text, "hello")
+  equal(transcript.tool_count, 1)
+end)
+
+test("transcript replay replaces anonymous history without duplicates", function()
+  local transcript = require("acp_nvim.sessions.transcript").new()
+  transcript:add_user("Do the work")
+  transcript:update({ sessionUpdate = "agent_message_chunk", content = { text = "hello" } })
+  transcript:begin_replay()
+  transcript:update({ sessionUpdate = "user_message_chunk", content = { text = "Do the work" } })
+  transcript:update({ sessionUpdate = "agent_message_chunk", content = { text = "hel" } })
+  transcript:update({ sessionUpdate = "agent_message_chunk", content = { text = "lo" } })
+  transcript:end_replay()
+  equal(#transcript.events, 2)
+  equal(transcript.events[1], { type = "user", text = "Do the work" })
+  equal(transcript.events[2], { type = "agent", text = "hello" })
+end)
+
 test("structured harness diffs are retained and rendered", function()
   local transcript = require("acp_nvim.sessions.transcript").new()
   transcript:update({ sessionUpdate = "tool_call", toolCallId = "edit", title = "Edit", status = "completed", content = {
@@ -277,6 +310,124 @@ test("session reuse is isolated by canonical workspace", function()
   local new_cwds = {}; for _, call in ipairs(calls) do if call.method == "session/new" then new_cwds[#new_cwds + 1] = call.params.cwd end end
   equal(new_cwds, { a, b })
   prompts.s1(nil, {}); prompts.s1(nil, {}); prompts.s2(nil, {}); manager:stop()
+end)
+
+test("idle disconnect preserves reuse and resumes the same session", function()
+  local clients, calls, next_session = {}, {}, 0
+  local function factory(opts)
+    local client = { state = "disconnected", capabilities = { sessionCapabilities = { resume = {} } } }
+    function client:start(cb) self.state = "ready"; cb(); return true end
+    function client:request(method, params, cb)
+      calls[#calls + 1] = { method = method, params = params }
+      if method == "session/new" then next_session = next_session + 1; cb(nil, { sessionId = "same" })
+      elseif method == "session/resume" then cb(nil, {})
+      elseif method == "session/prompt" then cb(nil, {}) end
+      return true
+    end
+    function client:stop() self.state = "disconnected"; opts.on_state("disconnected"); return true end
+    clients[#clients + 1] = client; return client
+  end
+  local config = assert(require("acp_nvim.config").resolve({ idle_timeout = 10 }))
+  local manager = require("acp_nvim.sessions.manager").new(config, { cwd = "/tmp/resume-project", client_factory = factory })
+  local workspace = manager.process_cwd
+  manager:enqueue({ instruction = "first", prompt = "first", workspace = workspace }, function(err) equal(err, nil) end)
+  wait_for(function() return manager.client == nil end, "idle connection remained open")
+  equal(manager.reuse[workspace], "same"); equal(manager.sessions.same.connection_state, "detached")
+  local accepted
+  manager:enqueue({ instruction = "second", prompt = "second", workspace = workspace }, function(err, id) equal(err, nil); accepted = id end)
+  equal(accepted, "same"); equal(next_session, 1); equal(#clients, 2)
+  local resume
+  for _, call in ipairs(calls) do if call.method == "session/resume" then resume = call end end
+  truthy(resume); equal(resume.params.cwd, workspace)
+  manager:stop()
+end)
+
+test("detached sessions fall back to load and refuse undocumented continuity", function()
+  local generation, calls = 0, {}
+  local capabilities = { {}, { loadSession = true }, {} }
+  local function factory()
+    generation = generation + 1
+    local client = { state = "disconnected", capabilities = capabilities[generation] or {} }
+    function client:start(cb) self.state = "ready"; cb(); return true end
+    function client:request(method, params, cb)
+      calls[#calls + 1] = method
+      if method == "session/new" then cb(nil, { sessionId = "loaded" })
+      elseif method == "session/load" or method == "session/prompt" then cb(nil, {}) end
+      return true
+    end
+    function client:stop() return true end
+    return client
+  end
+  local manager = require("acp_nvim.sessions.manager").new(assert(require("acp_nvim.config").resolve({ idle_timeout = 0 })), { cwd = "/tmp/load-project", client_factory = factory })
+  local workspace = manager.process_cwd
+  manager:enqueue({ instruction = "first", prompt = "first", workspace = workspace }, function() end)
+  manager:_detach_all(); manager.client = nil
+  manager:enqueue({ instruction = "second", prompt = "second", workspace = workspace }, function(err) equal(err, nil) end)
+  truthy(vim.tbl_contains(calls, "session/load")); equal(manager.sessions.loaded.connection_state, "attached")
+  manager:_detach_all(); manager.client = nil
+  local continuity_error
+  manager:enqueue({ instruction = "third", prompt = "third", workspace = workspace }, function(err) continuity_error = err end)
+  truthy(continuity_error:find("supports neither session/resume nor session/load", 1, true))
+  equal(manager.reuse[workspace], "loaded"); manager:stop()
+end)
+
+test("disconnecting an in-flight reconnect resolves each waiter once", function()
+  local options, resume_callback, callback_count, callback_error
+  local client = { state = "disconnected", capabilities = { sessionCapabilities = { resume = {} } } }
+  function client:start(cb) self.state = "ready"; cb(); return true end
+  function client:request(method, _, cb)
+    if method == "session/new" then cb(nil, { sessionId = "interrupted" })
+    elseif method == "session/prompt" then cb(nil, {})
+    elseif method == "session/resume" then resume_callback = cb end
+    return true
+  end
+  function client:stop() return true end
+  local manager = require("acp_nvim.sessions.manager").new(assert(require("acp_nvim.config").resolve({ idle_timeout = 0 })), {
+    cwd = "/tmp/interrupted-project",
+    client_factory = function(opts) options = opts; return client end,
+  })
+  local workspace = manager.process_cwd
+  manager:enqueue({ instruction = "first", prompt = "first", workspace = workspace }, function() end)
+  manager:_detach_all(); manager.client = nil; client.state = "disconnected"
+  manager:enqueue({ instruction = "second", prompt = "second", workspace = workspace }, function(err)
+    callback_count = (callback_count or 0) + 1; callback_error = err
+  end)
+  truthy(resume_callback)
+  options.on_state("disconnected")
+  equal(callback_count, 1); truthy(callback_error:find("became disconnected", 1, true))
+  resume_callback({ message = "late transport failure" })
+  equal(callback_count, 1)
+  manager:stop()
+end)
+
+test("disconnecting an initial session load cannot attach it later", function()
+  local options, load_callback, attach_count, attach_error
+  local client = {
+    state = "disconnected",
+    capabilities = { loadSession = true, sessionCapabilities = { list = {} } },
+  }
+  function client:start(cb) self.state = "ready"; cb(); return true end
+  function client:request(method, _, cb)
+    if method == "session/list" then cb(nil, { sessions = { { sessionId = "history", cwd = "/tmp/load-interrupted" } } })
+    elseif method == "session/load" then load_callback = cb end
+    return true
+  end
+  function client:stop() return true end
+  local manager = require("acp_nvim.sessions.manager").new(assert(require("acp_nvim.config").resolve({ idle_timeout = 0 })), {
+    cwd = "/tmp/load-interrupted",
+    client_factory = function(opts) options = opts; return client end,
+  })
+  manager:discover(function(err) equal(err, nil) end)
+  manager:attach("history", function(err)
+    attach_count = (attach_count or 0) + 1; attach_error = err
+  end)
+  truthy(load_callback)
+  options.on_state("failed")
+  equal(attach_count, 1); truthy(attach_error:find("became failed", 1, true))
+  equal(manager.sessions.history, nil)
+  load_callback(nil, {})
+  equal(attach_count, 1); equal(manager.sessions.history, nil)
+  manager:stop()
 end)
 
 test("queued session messages can be cancelled without affecting the active turn", function()

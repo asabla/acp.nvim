@@ -23,6 +23,23 @@ function Manager:_touch()
   if self.idle_timer then self.idle_timer:stop(); self.idle_timer:close(); self.idle_timer = nil end
 end
 
+function Manager:_detach_all(reason)
+  for _, session in pairs(self.sessions) do
+    if session.connection_state == "attached" or session.connection_state == "attaching" then
+      session.connection_state = "detached"
+      if session.attach_waiters then
+        session.attach_generation = (session.attach_generation or 0) + 1
+        local waiters = session.attach_waiters
+        session.attach_waiters = nil
+        for _, waiter in ipairs(waiters) do
+          waiter(reason or ("connection closed while reconnecting session %s"):format(session.id))
+        end
+      end
+    end
+  end
+  self:_changed()
+end
+
 function Manager:_schedule_idle()
   self:_touch()
   if self.config.idle_timeout == 0 or not self.client then return end
@@ -30,7 +47,10 @@ function Manager:_schedule_idle()
   self.idle_timer = vim.uv.new_timer()
   self.idle_timer:start(self.config.idle_timeout, 0, vim.schedule_wrap(function()
     self.idle_timer = nil
-    if self.client then self.client:stop(); self.client = nil; self.reuse = {}; self:_changed() end
+    if self.client then
+      self:_detach_all()
+      local client = self.client; self.client = nil; client:stop()
+    end
   end))
 end
 
@@ -47,7 +67,13 @@ function Manager:_ensure_client(callback)
     on_permission = function(params, reply)
       if self.on_permission then self.on_permission(params, reply) else reply({ outcome = { outcome = "cancelled" } }) end
     end,
-    on_state = function() self:_changed() end,
+    on_state = function(state)
+      if state == "disconnected" or state == "failed" then
+        self:_detach_all(("harness connection became %s while reconnecting"):format(state))
+      else
+        self:_changed()
+      end
+    end,
   }
   self.client = self.client_factory and self.client_factory(options) or Client.new(options)
   local ok, immediate_error = self.client:start(function(err)
@@ -60,6 +86,43 @@ function Manager:_ensure_client(callback)
     local waiters = self.waiters; self.waiters = {}
     for _, waiter in ipairs(waiters) do waiter(immediate_error) end
   end
+end
+
+function Manager:_ensure_attached(session, callback, requested_method)
+  if session.connection_state == "attached" then return callback() end
+  session.attach_waiters = session.attach_waiters or {}
+  session.attach_waiters[#session.attach_waiters + 1] = callback
+  if session.connection_state == "attaching" then return end
+  local generation = (session.attach_generation or 0) + 1
+  session.attach_generation = generation
+  session.connection_state = "attaching"; self:_changed()
+  local capabilities = self.client.capabilities or {}
+  local session_capabilities = capabilities.sessionCapabilities
+  local method = requested_method
+  if not method and type(session_capabilities) == "table" and session_capabilities.resume ~= nil then method = "session/resume"
+  elseif not method and capabilities.loadSession then method = "session/load" end
+  if not method then
+    session.connection_state = "detached"
+    local waiters = session.attach_waiters; session.attach_waiters = nil
+    local message = ("harness cannot reconnect session %s for %s because it supports neither session/resume nor session/load"):format(session.id, session.cwd)
+    for _, waiter in ipairs(waiters) do waiter(message) end
+    self:_changed(); return
+  end
+  if method == "session/load" then session.transcript:begin_replay() end
+  self.client:request(method, { sessionId = session.id, cwd = session.cwd, mcpServers = {} }, function(err, result)
+    if session.attach_generation ~= generation then return end
+    if method == "session/load" then session.transcript:end_replay() end
+    local waiters = session.attach_waiters or {}; session.attach_waiters = nil
+    if err then
+      session.connection_state = "detached"; session.last_error = err.message; self:_changed()
+      for _, waiter in ipairs(waiters) do waiter(("failed to reconnect session %s with %s: %s"):format(session.id, method, err.message)) end
+      return
+    end
+    session.connection_state = "attached"; session.status = "idle"; session.last_error = nil
+    session.config_options = result and result.configOptions or session.config_options or {}
+    self:_changed()
+    for _, waiter in ipairs(waiters) do waiter(nil, method) end
+  end, { timeout = 0 })
 end
 
 function Manager:_new_session(workspace, callback)
@@ -90,6 +153,7 @@ function Manager:_new_session(workspace, callback)
 end
 
 function Manager:_dispatch(session)
+  if session.connection_state ~= "attached" or not self.client or self.client.state ~= "ready" then return end
   if session.status == "running" or #session.queue == 0 then return end
   local message = table.remove(session.queue, 1)
   session.active = message; session.status = "running"; session.transcript:add_user(message.instruction); self:_changed()
@@ -98,7 +162,8 @@ function Manager:_dispatch(session)
   }, function(err, result)
     message.error, message.result = err and err.message or nil, result
     session.status = err and "failed" or "idle"; session.active = nil; self:_changed()
-    self:_dispatch(session); self:_schedule_idle()
+    if session.connection_state == "attached" then self:_dispatch(session) end
+    self:_schedule_idle()
   end, { timeout = 0 })
 end
 
@@ -111,12 +176,15 @@ function Manager:enqueue(message, callback)
     local existing = reuse_id and self.sessions[reuse_id] or nil
     local function queued(err, session)
       if err then return callback(err) end
-      if self.config.session_policy == "reuse" then self.reuse[workspace] = session.id end
-      local queued_message = vim.deepcopy(message)
-      queued_message.workspace = workspace; queued_message.id = self.next_message_id
-      self.next_message_id = self.next_message_id + 1
-      session.queue[#session.queue + 1] = queued_message
-      callback(nil, session.id, queued_message.id); self:_dispatch(session)
+      self:_ensure_attached(session, function(attach_error)
+        if attach_error then return callback(attach_error) end
+        if self.config.session_policy == "reuse" then self.reuse[workspace] = session.id end
+        local queued_message = vim.deepcopy(message)
+        queued_message.workspace = workspace; queued_message.id = self.next_message_id
+        self.next_message_id = self.next_message_id + 1
+        session.queue[#session.queue + 1] = queued_message
+        callback(nil, session.id, queued_message.id); self:_dispatch(session)
+      end)
     end
     if existing then queued(nil, existing) else self:_new_session(workspace, queued) end
   end)
@@ -184,24 +252,23 @@ function Manager:attach(session_id, workspace, callback)
   workspace = assert(Workspace.canonical(workspace or (info and info.cwd) or self.process_cwd))
   self:_ensure_client(function(connection_error)
     if connection_error then return callback(connection_error) end
-    if self.sessions[session_id] then return callback(nil, self.sessions[session_id]) end
+    if self.sessions[session_id] then return self:_ensure_attached(self.sessions[session_id], function(err) callback(err, self.sessions[session_id]) end) end
     if not self.client.capabilities.loadSession then return callback("harness does not support loading sessions") end
     if not info then return callback("session is not in the discovered session list") end
     local session = {
-      id = session_id, cwd = workspace, status = "loading", connection_state = "attaching",
+      id = session_id, cwd = workspace, status = "loading", connection_state = "detached",
       queue = {}, transcript = Transcript.new(), info = info,
     }
     self.sessions[session_id] = session; self.order[#self.order + 1] = session_id; self:_changed()
-    self.client:request("session/load", { sessionId = session_id, cwd = workspace, mcpServers = {} }, function(err, result)
+    self:_ensure_attached(session, function(err)
       if err then
         self.sessions[session_id] = nil
         for index, id in ipairs(self.order) do if id == session_id then table.remove(self.order, index); break end end
-        self:_changed(); return callback(err.message)
+        self:_changed(); return callback(err)
       end
-      session.status = "idle"; session.connection_state = "attached"; session.config_options = result and result.configOptions or {}
       if self.config.session_policy == "reuse" then self.reuse[workspace] = session_id end
       self:_changed(); self:_schedule_idle(); callback(nil, session)
-    end, { timeout = 0 })
+    end, "session/load")
   end)
 end
 
@@ -217,6 +284,7 @@ end
 function Manager:cancel(session_id)
   local session = self.sessions[session_id]
   if not session then return nil, "unknown session" end
+  if session.connection_state ~= "attached" then return nil, "session is detached" end
   if session.status ~= "running" then return nil, "session is not running" end
   return self.client:notify("session/cancel", { sessionId = session_id })
 end
@@ -232,7 +300,8 @@ end
 
 function Manager:stop()
   self:_touch()
-  if self.client then self.client:stop(); self.client = nil end
+  self:_detach_all()
+  if self.client then local client = self.client; self.client = nil; client:stop() end
 end
 
 return Manager

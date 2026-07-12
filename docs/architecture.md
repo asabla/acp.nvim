@@ -144,6 +144,11 @@ updates `last_activity`. The idle timer stops a ready connection only after all
 attached sessions are idle and no activity has occurred for five minutes.
 `VimLeavePre` stops every connection.
 
+Connection shutdown marks session attachments detached but preserves canonical
+workspace reuse bindings. Before dispatch, detached sessions are restored with
+negotiated `session/resume` or `session/load`. Load replay is idempotent by
+`messageId` and `toolCallId`; unsupported continuity is an explicit error.
+
 ### Reused-session message
 
 ```text
