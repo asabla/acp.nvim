@@ -41,6 +41,8 @@ function M.open(state, session_id)
   if not session then return nil, "unknown session" end
   local buf = state.session_bufs[session_id]
   if not buf or not vim.api.nvim_buf_is_valid(buf) then
+    local existing = vim.fn.bufnr("acp://session/" .. session_id)
+    if existing >= 0 then pcall(vim.api.nvim_buf_delete, existing, { force = true }) end
     buf = vim.api.nvim_create_buf(false, true); state.session_bufs[session_id] = buf
     vim.api.nvim_buf_set_name(buf, "acp://session/" .. session_id)
     vim.bo[buf].bufhidden = "hide"; vim.bo[buf].filetype = "acp-session"

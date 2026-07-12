@@ -44,6 +44,8 @@ end
 function M.open(state)
   local buf = state.context_buf
   if not buf or not vim.api.nvim_buf_is_valid(buf) then
+    local existing = vim.fn.bufnr(M.name)
+    if existing >= 0 then pcall(vim.api.nvim_buf_delete, existing, { force = true }) end
     buf = vim.api.nvim_create_buf(true, false); state.context_buf = buf
     vim.api.nvim_buf_set_name(buf, M.name)
     vim.bo[buf].buftype = "acwrite"; vim.bo[buf].bufhidden = "hide"; vim.bo[buf].swapfile = false; vim.bo[buf].filetype = "acp-context"

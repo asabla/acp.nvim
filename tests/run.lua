@@ -275,6 +275,18 @@ test("notification permission policy waits for an explicit session action", func
   app._reset()
 end)
 
+test("setup reload handles an existing named context buffer and replaces mappings", function()
+  local app = require("acp_nvim")
+  app.setup({ idle_timeout = 0, mappings = { open_context = "<leader>ao" } })
+  local old = app.open_context()
+  app.setup({ idle_timeout = 0, mappings = { open_context = false } })
+  local current = app.open_context()
+  truthy(vim.api.nvim_buf_is_valid(current)); truthy(current ~= old)
+  equal(vim.fn.maparg("<leader>ao", "n"), "")
+  truthy(#vim.api.nvim_get_autocmds({ group = "acp_nvim", event = "VimLeavePre" }) == 1)
+  app._reset()
+end)
+
 test("session discovery is capability-gated, paginated, and load replays transcript", function()
   local callbacks, list_calls = nil, 0
   local fake = { state = "disconnected", capabilities = { loadSession = true, sessionCapabilities = { list = {} } } }

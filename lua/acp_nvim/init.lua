@@ -16,6 +16,8 @@ function M.setup(opts)
   local config, err = Config.resolve(opts)
   if not config then error("acp.nvim: " .. err, 2) end
   if M._state and M._state.manager then M._state.manager:stop() end
+  for _, mapping in ipairs(M._mappings or {}) do pcall(vim.keymap.del, mapping.mode, mapping.lhs) end
+  M._mappings = {}
   local state = { config = config, store = Store.new(), instruction = "", session_bufs = {}, permissions = {}, reconciled = {} }
   state.present_permission = function(session_id)
     local pending = state.permissions[session_id]
@@ -82,8 +84,11 @@ function M.setup(opts)
     if lhs then
       vim.keymap.set("n", lhs, actions[name].normal, { desc = "ACP " .. name:gsub("_", " ") })
       vim.keymap.set("x", lhs, actions[name].visual, { desc = "ACP " .. name:gsub("_", " ") })
+      M._mappings[#M._mappings + 1] = { mode = "n", lhs = lhs }; M._mappings[#M._mappings + 1] = { mode = "x", lhs = lhs }
     end
   end
+  local group = vim.api.nvim_create_augroup("acp_nvim", { clear = true })
+  vim.api.nvim_create_autocmd("VimLeavePre", { group = group, callback = function() if state.manager then state.manager:stop() end end })
   return M
 end
 
