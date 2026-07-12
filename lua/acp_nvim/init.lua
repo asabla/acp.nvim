@@ -12,6 +12,11 @@ local function ensure()
   return M._state
 end
 
+local function visual_range()
+  local first, last = vim.fn.line("v"), vim.fn.line(".")
+  return math.min(first, last), math.max(first, last)
+end
+
 function M.setup(opts)
   local config, err = Config.resolve(opts)
   if not config then error("acp.nvim: " .. err, 2) end
@@ -71,11 +76,17 @@ function M.setup(opts)
   local actions = {
     add_context = {
       normal = function() local line = vim.api.nvim_win_get_cursor(0)[1]; M.add_context(0, line, line) end,
-      visual = function() M.add_context(0, vim.fn.line("'<"), vim.fn.line("'>")) end,
+      visual = function()
+        local buf, first, last = vim.api.nvim_get_current_buf(), visual_range()
+        vim.api.nvim_feedkeys(vim.keycode("<Esc>"), "nx", false); M.add_context(buf, first, last)
+      end,
     },
     add_context_with_instruction = {
       normal = function() local line = vim.api.nvim_win_get_cursor(0)[1]; M.add_context_with_instruction(0, line, line) end,
-      visual = function() M.add_context_with_instruction(0, vim.fn.line("'<"), vim.fn.line("'>")) end,
+      visual = function()
+        local buf, first, last = vim.api.nvim_get_current_buf(), visual_range()
+        vim.api.nvim_feedkeys(vim.keycode("<Esc>"), "nx", false); M.add_context_with_instruction(buf, first, last)
+      end,
     },
     open_context = { normal = M.open_context, visual = M.open_context },
     open_sessions = { normal = M.open_sessions, visual = M.open_sessions },

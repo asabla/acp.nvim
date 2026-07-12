@@ -305,6 +305,28 @@ test("setup reload handles an existing named context buffer and replaces mapping
   app._reset()
 end)
 
+test("first-use visual mappings capture the live selection", function()
+  local app = require("acp_nvim")
+  app.setup({ idle_timeout = 0, mappings = { add_context = "gA", add_context_with_instruction = "gI" } })
+  local buf = vim.api.nvim_create_buf(true, false)
+  vim.api.nvim_buf_set_name(buf, vim.fn.tempname() .. ".lua")
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "one", "two", "three" })
+  vim.api.nvim_set_current_buf(buf)
+  vim.cmd("normal! ggVj")
+  vim.fn.maparg("gA", "x", false, true).callback()
+  local first = app._state.store:snapshot(app._state.store:list()[1])
+  equal({ first.start_line, first.end_line, first.text }, { 1, 2, "one\ntwo" })
+
+  local original_input = vim.ui.input
+  vim.ui.input = function(_, callback) callback("third-line note") end
+  vim.cmd("normal! G0V")
+  vim.fn.maparg("gI", "x", false, true).callback()
+  vim.ui.input = original_input
+  local second = app._state.store:snapshot(app._state.store:list()[2])
+  equal({ second.start_line, second.end_line, second.instruction }, { 3, 3, "third-line note" })
+  vim.api.nvim_buf_delete(buf, { force = true }); app._reset()
+end)
+
 test("session discovery is capability-gated, paginated, and load replays transcript", function()
   local callbacks, list_calls = nil, 0
   local fake = { state = "disconnected", capabilities = { loadSession = true, sessionCapabilities = { list = {} } } }
