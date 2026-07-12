@@ -146,7 +146,7 @@ The intended first-release configuration includes:
 - model identifier as a string;
 - default session reuse policy;
 - permission presentation policy;
-- keymaps.
+- keymaps;
 - overview backend: dependency-free native buffers or optional Telescope
   pickers.
 

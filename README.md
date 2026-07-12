@@ -31,10 +31,11 @@ Run `:checkhealth acp_nvim` to verify Neovim and the selected executable.
 Harness processes are not started by `setup()`.
 
 The native views have no dependencies. To use the optional Telescope backend,
-also install [nvim-telescope/telescope.nvim](https://github.com/nvim-telescope/telescope.nvim)
-and its required dependencies with
-your package manager. acp.nvim does not call `telescope.setup()` or pin a
-Telescope version; select a Telescope release compatible with your Neovim.
+also install
+[nvim-telescope/telescope.nvim](https://github.com/nvim-telescope/telescope.nvim)
+and its required dependencies with your package manager. acp.nvim does not call
+`telescope.setup()` or pin a Telescope version; select a Telescope release
+compatible with your Neovim.
 
 ## Configuration
 
@@ -94,7 +95,7 @@ Defaults:
   },
   ui = {
     backend = "native", -- "native" or "telescope"
-    telescope = {},     -- options forwarded to both ACP pickers
+    telescope = {},      -- options forwarded to both ACP pickers
   },
   mappings = {
     add_context = false,
