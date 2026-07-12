@@ -10,3 +10,7 @@ session, and follow the resulting transcript.
 The rewrite starts from a clean implementation. See
 [`docs/product.md`](docs/product.md) for the product decisions and first-release
 scope established through the design interview.
+
+Implementation guidance lives in [`docs/architecture.md`](docs/architecture.md),
+with primary ACP, harness, and Neovim sources recorded in
+[`docs/references.md`](docs/references.md).

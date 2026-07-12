@@ -1,0 +1,137 @@
+# Research references
+
+Research was refreshed on 2026-07-12. Implementation decisions should be
+checked against the current ACP v1 specification and the installed harness
+versions when behavior differs.
+
+## Agent Client Protocol
+
+Primary references:
+
+- [ACP initialization](https://agentclientprotocol.com/protocol/v1/initialization)
+- [ACP session setup](https://agentclientprotocol.com/protocol/v1/session-setup)
+- [ACP session list](https://agentclientprotocol.com/protocol/v1/session-list)
+- [ACP prompt turns](https://agentclientprotocol.com/protocol/v1/prompt-turn)
+- [ACP content blocks](https://agentclientprotocol.com/protocol/v1/content)
+- [ACP tool calls](https://agentclientprotocol.com/protocol/v1/tool-calls)
+- [ACP cancellation](https://agentclientprotocol.com/protocol/v1/cancellation)
+- [ACP session config options](https://agentclientprotocol.com/protocol/v1/session-config-options)
+- [ACP transports](https://agentclientprotocol.com/protocol/v1/transports)
+- [ACP schema](https://agentclientprotocol.com/protocol/v1/schema)
+
+The first release follows these rules:
+
+- Initialize before any session operation and reject unsupported protocol
+  versions.
+- Treat omitted capabilities as unsupported.
+- Advertise no client filesystem, terminal, rich-content, or boolean-config
+  capability until its complete client implementation exists.
+- Use UTF-8 newline-delimited JSON-RPC over stdio. Stdout is protocol-only;
+  stderr is separate diagnostic output.
+- Handle partial stdout chunks, multiple messages per chunk, malformed lines,
+  incoming requests, notifications, out-of-order responses, cancellation,
+  timeouts, and peer exit with pending requests.
+- `session/new`, `session/prompt`, `session/cancel`, and `session/update` are the
+  baseline session surface. Listing, loading, resuming, closing, and other
+  operations are capability-gated.
+- A prompt turn may contain multiple model/tool cycles and ends only when its
+  request resolves with a stop reason.
+- Normalize `session/update` events by their standard discriminant. Preserve
+  unknown events for debug logging without rendering raw protocol traffic in
+  the normal transcript.
+- Merge streamed chunks by message identity. Merge tool-call updates by
+  `toolCallId` instead of appending every update as a new transcript item.
+- Render structured diff content only when supplied by the agent.
+- Present exactly the permission choices supplied by the agent.
+- Model selection uses session config options with semantic category `model`
+  and `session/set_config_option` when available.
+- Session listing uses opaque pagination cursors and is discovery-only. Loading
+  or resuming is a separate operation.
+
+## Harness launch definitions
+
+### OpenCode
+
+Primary reference: [OpenCode ACP support](https://opencode.ai/docs/acp/).
+
+OpenCode ships a native ACP command:
+
+```text
+opencode acp
+```
+
+Its documented ACP integration includes built-in tools, permissions, configured
+MCP servers, project instructions, formatters, and linters. Model identifiers
+use OpenCode's provider/model form.
+
+### Codex
+
+Primary reference:
+[agentclientprotocol/codex-acp](https://github.com/agentclientprotocol/codex-acp).
+
+Codex ACP is currently supplied by the official `@agentclientprotocol/codex-acp`
+adapter. The installed package exposes this executable:
+
+```text
+codex-acp
+```
+
+The adapter bundles a compatible Codex dependency and supports model/config
+selection, reasoning, plans, commands, file changes, permissions, terminal
+output, usage, and other ACP events. The first release does not invoke a package
+runner at runtime; users install the adapter executable before using the
+`codex` harness identifier.
+
+### Claude Code
+
+Primary reference:
+[agentclientprotocol/claude-agent-acp](https://github.com/agentclientprotocol/claude-agent-acp).
+
+Claude ACP is currently supplied by the official
+`@agentclientprotocol/claude-agent-acp` adapter. The installed package exposes:
+
+```text
+claude-agent-acp
+```
+
+It uses the Claude Agent SDK and reports context mentions, images, tool calls,
+permission requests, edit review, TODOs, terminals, slash commands, and client
+MCP servers through ACP. As with Codex, users install the adapter; the plugin
+does not run `npx` or maintain custom launch commands in its first release.
+
+## Neovim Lua plugin conventions
+
+Primary references:
+
+- [Lua guide](https://neovim.io/doc/user/lua-guide.html)
+- [`vim.system()`](https://neovim.io/doc/user/lua.html#vim.system())
+- [Neovim API and extmarks](https://neovim.io/doc/user/api.html#api-extended-marks)
+- [Health checks](https://neovim.io/doc/user/health.html)
+
+The rewrite follows these conventions:
+
+- Keep startup code in `plugin/` minimal and load implementation modules from
+  `lua/` on demand with `require()`.
+- `setup()` validates and stores configuration. It does not connect to a
+  harness or open buffers.
+- Use `vim.system()` with argument arrays for long-lived ACP subprocesses. Do
+  not invoke a shell.
+- Schedule Neovim API work from subprocess callbacks.
+- Use named augroups with descriptions so reloading does not duplicate
+  autocommands.
+- Use `nvim_create_user_command()` for discoverable commands and
+  `vim.keymap.set()` with descriptions for configurable mappings.
+- Keep most actions buffer-local to context, dashboard, session, transcript,
+  and permission views.
+- Use scratch or `nofile` buffers for generated views and deterministic buffer
+  rendering rather than deeply nested floating interfaces.
+- Use one namespace for source-context extmarks. Extmarks track edits without
+  creating undo states; explicit deletion owns their lifecycle.
+- Use `vim.notify()` and `:messages` for runtime failures.
+- Provide `lua/acp_nvim/health.lua` so `:checkhealth acp_nvim` verifies the
+  Neovim version, configuration, and harness executables.
+- Do not block the UI thread. Tests may wait in headless Neovim, but production
+  code remains callback/event driven.
+
+The implementation targets Neovim 0.10 or newer because `vim.system()` is a
+runtime requirement.
