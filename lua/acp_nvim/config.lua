@@ -6,6 +6,7 @@ local defaults = {
     codex = { command = { "pnpm", "dlx", "@agentclientprotocol/codex-acp" } },
   },
   default_agent = "opencode",
+  default_action = "context",
   log_level = "warn",
   request_timeout = 30000,
   immediate_session_policy = "new",
@@ -74,6 +75,9 @@ function M.resolve(opts)
   end
   if type(config.default_agent) ~= "string" or not config.agents[config.default_agent] then
     return nil, ("default_agent %q is not configured"):format(tostring(config.default_agent))
+  end
+  if config.default_action ~= "context" and config.default_action ~= "run" then
+    return nil, "default_action must be 'context' or 'run'"
   end
   if not valid_levels[config.log_level] then
     return nil, ("invalid log_level %q"):format(tostring(config.log_level))

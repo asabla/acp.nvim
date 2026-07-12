@@ -240,6 +240,7 @@ local function open_anchor_input(anchor)
   input_ui.open({
     title = ("ACP instruction for %s:%d-%d"):format(filename, anchor.start_line + 1, anchor.end_line + 1),
     actions = { "run", "context" },
+    action = M.config.default_action,
     agent = M.config.default_agent,
     agents = names,
     model = M.config.agents[M.config.default_agent].model,

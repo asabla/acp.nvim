@@ -65,6 +65,7 @@ require("acp_nvim").setup({
     },
   },
   default_agent = "opencode",
+  default_action = "context", -- "context" or "run" for :AcpAct
   log_level = "warn",
   immediate_session_policy = "new",
   reload_changed_buffers = false,
@@ -105,7 +106,7 @@ Supported agents are OpenCode (`opencode acp`) and Codex through a configurable 
 
 ## Anchored code actions
 
-`:'<,'>AcpAct` is the unified range workflow. It opens a multiline instruction editor in `run` mode by default. In Normal mode, press `m` to toggle between:
+`:'<,'>AcpAct` is the unified range workflow. It opens a multiline instruction editor in `context` mode by default. Set `default_action = "run"` to execute selections by default instead. In Normal mode, press `m` to toggle between:
 
 - `run`: execute the instruction now, using the selected range as the primary target and previously collected ranges as supporting context.
 - `context`: retain the selected range and its optional instruction for a later shared run without starting an agent. The instruction editor may be left empty when the range is supporting context only.

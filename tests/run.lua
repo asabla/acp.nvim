@@ -90,6 +90,7 @@ test("configuration rejects malformed and unknown agent commands", function()
   equal(resolved, nil); truthy(err:match("not configured"))
   resolved = assert(config.resolve())
   equal(resolved.agents.codex.command, { "pnpm", "dlx", "@agentclientprotocol/codex-acp" })
+  equal(resolved.default_action, "context")
   equal(resolved.reload_changed_buffers, false)
   equal(resolved.mappings.review, false)
   equal(resolved.prompt.scope, "selection")
@@ -101,6 +102,9 @@ test("configuration rejects malformed and unknown agent commands", function()
   equal(require("acp_nvim.agents").models(resolved).codex, "configured-model")
   resolved, err = config.resolve({ agents = { codex = { model = "" } } })
   equal(resolved, nil); truthy(err:match("agents.codex.model"))
+  equal(assert(config.resolve({ default_action = "run" })).default_action, "run")
+  resolved, err = config.resolve({ default_action = "queue" })
+  equal(resolved, nil); truthy(err:match("default_action"))
   resolved, err = config.resolve({ reload_changed_buffers = "yes" })
   equal(resolved, nil); truthy(err:match("reload_changed_buffers"))
   resolved, err = config.resolve({ prompt = { scope = "wide" } })
@@ -835,7 +839,7 @@ test("line range capture includes complete selected lines", function()
   cleanup_buffer(bufnr, path)
 end)
 
-test("AcpAct runs its primary range with previously collected supporting context", function()
+test("AcpAct can default to running its primary range with supporting context", function()
   local acp = require("acp_nvim")
   local Input = require("acp_nvim.ui.input")
   local bufnr, path = fixture_buffer({ "first", "second", "third" })
@@ -850,8 +854,9 @@ test("AcpAct runs its primary range with previously collected supporting context
     end,
     create = function(_, opts) task_options = opts; return { id = "immediate" } end,
   }
-  local original_tasks = acp.tasks
+  local original_tasks, original_action = acp.tasks, acp.config.default_action
   acp.tasks = function() return fake end
+  acp.config.default_action = "run"
   local ok, err = acp.act_range(bufnr, 1, 2)
   truthy(ok, err)
   equal(#captured, 1)
@@ -869,10 +874,11 @@ test("AcpAct runs its primary range with previously collected supporting context
   vim.api.nvim_feedkeys("q", "x", false)
   truthy(vim.wait(100, function() return Input.active == nil end), "instruction input did not close")
   acp.tasks = original_tasks
+  acp.config.default_action = original_action
   cleanup_buffer(bufnr, path)
 end)
 
-test("AcpAct context mode stores its range without creating a task", function()
+test("AcpAct defaults to context mode and stores its range without creating a task", function()
   local acp = require("acp_nvim")
   local Input = require("acp_nvim.ui.input")
   local bufnr, path = fixture_buffer({ "context only" })
@@ -888,10 +894,9 @@ test("AcpAct context mode stores its range without creating a task", function()
   local original_tasks = acp.tasks
   acp.tasks = function() return fake end
   truthy(acp.act_range(bufnr, 1, 1))
+  equal(Input.active.action, "context")
   vim.api.nvim_buf_set_lines(Input.active.buf, 0, -1, false, { "Add comments for this selection" })
   vim.cmd("stopinsert")
-  vim.api.nvim_feedkeys("m", "x", false)
-  truthy(vim.wait(100, function() return Input.active and Input.active.action == "context" end), "mode did not toggle")
   vim.cmd("wq")
   wait_for(function() return #captured == 1 end, "context was not stored")
   equal(#captured, 1)
