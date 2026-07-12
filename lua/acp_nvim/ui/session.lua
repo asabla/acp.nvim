@@ -15,6 +15,15 @@ function M.render(state, session_id)
   local activity = session.transcript:activity()
   if activity then lines[#lines + 1] = "Currently: " .. activity
   elseif session.transcript.tool_count > 0 then lines[#lines + 1] = ("Tool calls: %d"):format(session.transcript.tool_count) end
+  if #session.transcript.diff_order > 0 then
+    lines[#lines + 1] = ""; lines[#lines + 1] = "## Changes"
+    for _, path in ipairs(session.transcript.diff_order) do
+      local diff = session.transcript.diffs[path]
+      lines[#lines + 1] = "### " .. path
+      local unified = vim.diff(diff.oldText or "", diff.newText or "", { result_type = "unified", ctxlen = 3 })
+      vim.list_extend(lines, vim.split(unified, "\n", { plain = true, trimempty = true }))
+    end
+  end
   vim.bo[buf].modifiable = true; vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines); vim.bo[buf].modifiable = false
 end
 

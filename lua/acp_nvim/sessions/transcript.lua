@@ -2,7 +2,7 @@ local Transcript = {}
 Transcript.__index = Transcript
 
 function Transcript.new()
-  return setmetatable({ events = {}, tools = {}, tool_order = {}, plan = nil, tool_count = 0 }, Transcript)
+  return setmetatable({ events = {}, tools = {}, tool_order = {}, plan = nil, tool_count = 0, diffs = {}, diff_order = {} }, Transcript)
 end
 
 function Transcript:add_user(text)
@@ -37,6 +37,14 @@ function Transcript:update(payload)
     self.info = vim.tbl_extend("force", self.info or {}, update)
   elseif kind then
     self.events[#self.events + 1] = { type = "status", text = tostring(kind) }
+  end
+  if kind == "tool_call" or kind == "tool_call_update" then
+    for _, content in ipairs(update.content or {}) do
+      if content.type == "diff" and content.path then
+        if not self.diffs[content.path] then self.diff_order[#self.diff_order + 1] = content.path end
+        self.diffs[content.path] = vim.deepcopy(content)
+      end
+    end
   end
 end
 

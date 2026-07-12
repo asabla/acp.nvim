@@ -134,6 +134,20 @@ test("transcripts collapse tools and join streamed agent text", function()
   equal(transcript.events[1], { type = "agent", text = "hello" }); equal(transcript.tool_count, 1); equal(transcript:activity(), nil)
 end)
 
+test("structured harness diffs are retained and rendered", function()
+  local transcript = require("acp_nvim.sessions.transcript").new()
+  transcript:update({ sessionUpdate = "tool_call", toolCallId = "edit", title = "Edit", status = "completed", content = {
+    { type = "diff", path = "/tmp/a.lua", oldText = "old\n", newText = "new\n" },
+  } })
+  equal(transcript.diff_order, { "/tmp/a.lua" }); equal(transcript.diffs["/tmp/a.lua"].newText, "new\n")
+  local buf = vim.api.nvim_create_buf(false, true)
+  local state = { manager = { sessions = { s = { id = "s", status = "idle", transcript = transcript } } }, session_bufs = { s = buf } }
+  require("acp_nvim.ui.session").render(state, "s")
+  local rendered = table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "\n")
+  truthy(rendered:find("## Changes", 1, true)); truthy(rendered:find("+new", 1, true))
+  vim.api.nvim_buf_delete(buf, { force = true })
+end)
+
 test("session manager reuses a session and applies the configured model", function()
   local calls, pending_prompt = {}, {}
   local fake = { state = "disconnected" }
