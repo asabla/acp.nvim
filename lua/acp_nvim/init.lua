@@ -2,6 +2,7 @@ local Config = require("acp_nvim.config")
 local Store = require("acp_nvim.context.store")
 local Prompt = require("acp_nvim.context.prompt")
 local Manager = require("acp_nvim.sessions.manager")
+local Workspace = require("acp_nvim.workspace")
 
 local M = { _state = nil }
 
@@ -60,10 +61,13 @@ function M.setup(opts)
   state.send = function()
     local contexts, freeze_error = state.store:freeze_staged()
     if not contexts then return notify_error(freeze_error) end
+    local paths = {}; for _, context in ipairs(contexts) do paths[#paths + 1] = context.path end
+    local workspace, workspace_error = Workspace.resolve(paths, vim.fn.getcwd())
+    if not workspace then return notify_error(workspace_error) end
     local function enqueue()
-      local prompt, prompt_error = Prompt.build(state.instruction, contexts, vim.fn.getcwd())
+      local prompt, prompt_error = Prompt.build(state.instruction, contexts, workspace)
       if not prompt then return notify_error(prompt_error) end
-      state.manager:enqueue({ instruction = state.instruction, prompt = prompt, contexts = contexts }, function(queue_error, session_id)
+      state.manager:enqueue({ instruction = state.instruction, prompt = prompt, contexts = contexts, workspace = workspace }, function(queue_error, session_id)
         vim.schedule(function()
           if queue_error then return notify_error(queue_error) end
           local ids = {}; for _, context in ipairs(contexts) do ids[#ids + 1] = context.id end
@@ -143,7 +147,15 @@ function M.remove_context(buf, first, last)
 end
 
 function M.open_context() return require("acp_nvim.ui.context").open(ensure()) end
-function M.open_sessions() return require("acp_nvim.ui.dashboard").open(ensure()) end
+function M.open_sessions()
+  local state = ensure()
+  local workspace = state.dashboard_workspace
+  if not workspace or not vim.api.nvim_buf_is_valid(state.dashboard_buf or -1) or vim.api.nvim_get_current_buf() ~= state.dashboard_buf then
+    local err; workspace, err = Workspace.current()
+    if not workspace then return notify_error(err) end
+  end
+  return require("acp_nvim.ui.dashboard").open(state, workspace)
+end
 function M._reset() if M._state and M._state.manager then M._state.manager:stop() end; M._state = nil end
 
 return M

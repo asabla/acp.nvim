@@ -6,6 +6,8 @@
    change data.
 2. The plugin owns ephemeral context collection, client-side message queues,
    Neovim presentation, and one process connection per configured harness.
+   Sessions and reuse bindings below that connection are keyed by canonical
+   workspace.
 3. Context is evidence, not an edit boundary.
 4. Queued messages are immutable snapshots.
 5. Capabilities control features; harness names only control launch definitions.
@@ -110,7 +112,7 @@ local task history.
 ### Session
 
 ```text
-id, state, queue, active_message, transcript, config_options,
+id, canonical_workspace, state, queue, active_message, transcript, config_options,
 optional discovered session information
 ```
 

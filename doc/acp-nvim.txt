@@ -78,6 +78,10 @@ The reuse policy runs messages FIFO in one project session. The new policy
 creates a session for each message. Processes start lazily and disconnect after
 five idle minutes by default or when Neovim exits.
 
+One harness connection may contain sessions for several workspaces. Reuse is
+keyed by canonical workspace, resolved when context is frozen. Dashboard
+discovery is scoped to the workspace displayed in its header.
+
 Session transcripts show messages, plans, current activity, failures, tool
 count, permissions, and harness-provided diffs. Press c to cancel an active
 prompt, q to cancel the next queued message, and p to answer a pending

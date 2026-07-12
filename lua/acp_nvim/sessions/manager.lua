@@ -1,16 +1,18 @@
 local Client = require("acp_nvim.protocol.client")
 local Harnesses = require("acp_nvim.harnesses")
 local Transcript = require("acp_nvim.sessions.transcript")
+local Workspace = require("acp_nvim.workspace")
 
 local Manager = {}
 Manager.__index = Manager
 
 function Manager.new(config, opts)
   opts = opts or {}
+  local process_cwd = assert(Workspace.canonical(opts.cwd or vim.fn.getcwd()))
   return setmetatable({
-    config = config, cwd = opts.cwd or vim.fn.getcwd(), client_factory = opts.client_factory,
-    client = nil, connecting = false, waiters = {}, sessions = {}, order = {}, reuse_id = nil,
-    discovered = {}, discovered_order = {}, next_message_id = 1,
+    config = config, process_cwd = process_cwd, client_factory = opts.client_factory,
+    client = nil, connecting = false, waiters = {}, sessions = {}, order = {}, reuse = {},
+    discovered = {}, discovered_by_workspace = {}, discovery = {}, next_message_id = 1,
     on_change = opts.on_change, on_permission = opts.on_permission, on_diff = opts.on_diff, idle_timer = nil,
   }, Manager)
 end
@@ -28,7 +30,7 @@ function Manager:_schedule_idle()
   self.idle_timer = vim.uv.new_timer()
   self.idle_timer:start(self.config.idle_timeout, 0, vim.schedule_wrap(function()
     self.idle_timer = nil
-    if self.client then self.client:stop(); self.client = nil; self.reuse_id = nil; self:_changed() end
+    if self.client then self.client:stop(); self.client = nil; self.reuse = {}; self:_changed() end
   end))
 end
 
@@ -40,7 +42,7 @@ function Manager:_ensure_client(callback)
   self.connecting = true
   local definition = assert(Harnesses.get(self.config.harness))
   local options = {
-    command = definition.command, cwd = self.cwd, timeout = self.config.request_timeout,
+    command = definition.command, cwd = self.process_cwd, timeout = self.config.request_timeout,
     on_update = function(params) self:_update(params) end,
     on_permission = function(params, reply)
       if self.on_permission then self.on_permission(params, reply) else reply({ outcome = { outcome = "cancelled" } }) end
@@ -60,11 +62,14 @@ function Manager:_ensure_client(callback)
   end
 end
 
-function Manager:_new_session(callback)
-  self.client:request("session/new", { cwd = self.cwd, mcpServers = {} }, function(err, result)
+function Manager:_new_session(workspace, callback)
+  self.client:request("session/new", { cwd = workspace, mcpServers = {} }, function(err, result)
     if err then return callback(err.message) end
     if not result or not result.sessionId then return callback("harness returned no session id") end
-    local session = { id = result.sessionId, status = "idle", queue = {}, transcript = Transcript.new(), config_options = result.configOptions or {} }
+    local session = {
+      id = result.sessionId, cwd = workspace, status = "idle", connection_state = "attached",
+      queue = {}, transcript = Transcript.new(), config_options = result.configOptions or {},
+    }
     self.sessions[session.id] = session; self.order[#self.order + 1] = session.id
     local model_option
     for _, option in ipairs(session.config_options) do
@@ -98,18 +103,22 @@ function Manager:_dispatch(session)
 end
 
 function Manager:enqueue(message, callback)
+  local workspace, workspace_error = Workspace.canonical(message.workspace or self.process_cwd)
+  if not workspace then return callback(workspace_error) end
   self:_ensure_client(function(connection_error)
     if connection_error then return callback(connection_error) end
-    local existing = self.config.session_policy == "reuse" and self.reuse_id and self.sessions[self.reuse_id]
+    local reuse_id = self.config.session_policy == "reuse" and self.reuse[workspace] or nil
+    local existing = reuse_id and self.sessions[reuse_id] or nil
     local function queued(err, session)
       if err then return callback(err) end
-      if self.config.session_policy == "reuse" then self.reuse_id = session.id end
+      if self.config.session_policy == "reuse" then self.reuse[workspace] = session.id end
       local queued_message = vim.deepcopy(message)
-      queued_message.id = self.next_message_id; self.next_message_id = self.next_message_id + 1
+      queued_message.workspace = workspace; queued_message.id = self.next_message_id
+      self.next_message_id = self.next_message_id + 1
       session.queue[#session.queue + 1] = queued_message
       callback(nil, session.id, queued_message.id); self:_dispatch(session)
     end
-    if existing then queued(nil, existing) else self:_new_session(queued) end
+    if existing then queued(nil, existing) else self:_new_session(workspace, queued) end
   end)
 end
 
@@ -117,47 +126,80 @@ function Manager:connect(callback)
   self:_ensure_client(function(err) if not err then self:_schedule_idle() end; if callback then callback(err) end end)
 end
 
-function Manager:discover(callback)
+function Manager:discover(workspace, callback)
+  if type(workspace) == "function" then callback, workspace = workspace, self.process_cwd end
+  workspace = assert(Workspace.canonical(workspace or self.process_cwd))
+  self.discovery[workspace] = { status = "loading" }; self:_changed()
   self:_ensure_client(function(connection_error)
-    if connection_error then return callback(connection_error) end
+    if connection_error then self.discovery[workspace] = { status = "failed", error = connection_error }; self:_changed(); return callback(connection_error) end
     local session_capabilities = self.client.capabilities.sessionCapabilities
     if type(session_capabilities) ~= "table" or session_capabilities.list == nil then
-      self.discovered, self.discovered_order = {}, {}; self:_changed(); self:_schedule_idle(); return callback(nil, {})
+      self.discovered_by_workspace[workspace] = {}
+      self.discovery[workspace] = { status = "unsupported" }; self:_changed(); self:_schedule_idle(); return callback(nil, {})
     end
     local found, order = {}, {}
     local function page(cursor)
-      local params = { cwd = vim.fn.fnamemodify(self.cwd, ":p") }
+      local params = { cwd = workspace }
       if cursor then params.cursor = cursor end
       self.client:request("session/list", params, function(err, result)
-        if err then return callback(err.message) end
+        if err then self.discovery[workspace] = { status = "failed", error = err.message }; self:_changed(); return callback(err.message) end
         for _, info in ipairs(result.sessions or {}) do
           if not found[info.sessionId] then order[#order + 1] = info.sessionId end
-          found[info.sessionId] = info
+          info.workspace = Workspace.canonical(info.cwd or workspace) or workspace
+          found[info.sessionId], self.discovered[info.sessionId] = info, info
         end
         if result.nextCursor then page(result.nextCursor)
-        else self.discovered, self.discovered_order = found, order; self:_changed(); self:_schedule_idle(); callback(nil, found) end
+        else
+          self.discovered_by_workspace[workspace] = order; self.discovery[workspace] = { status = "ready" }
+          self:_changed(); self:_schedule_idle(); callback(nil, found)
+        end
       end)
     end
     page(nil)
   end)
 end
 
-function Manager:attach(session_id, callback)
+function Manager:entries(workspace)
+  workspace = assert(Workspace.canonical(workspace or self.process_cwd))
+  local entries, included = {}, {}
+  for _, id in ipairs(self.order) do
+    local session = self.sessions[id]
+    if session and session.cwd == workspace then
+      entries[#entries + 1] = { id = id, status = session.connection_state == "detached" and "detached" or session.status, session = session }
+      included[id] = true
+    end
+  end
+  for _, id in ipairs(self.discovered_by_workspace[workspace] or {}) do
+    if not included[id] then
+      local info = self.discovered[id]
+      entries[#entries + 1] = { id = id, status = "available", title = info and info.title, info = info }
+    end
+  end
+  return entries
+end
+
+function Manager:attach(session_id, workspace, callback)
+  if type(workspace) == "function" then callback, workspace = workspace, nil end
+  local info = self.discovered[session_id]
+  workspace = assert(Workspace.canonical(workspace or (info and info.cwd) or self.process_cwd))
   self:_ensure_client(function(connection_error)
     if connection_error then return callback(connection_error) end
     if self.sessions[session_id] then return callback(nil, self.sessions[session_id]) end
     if not self.client.capabilities.loadSession then return callback("harness does not support loading sessions") end
-    local info = self.discovered[session_id]
     if not info then return callback("session is not in the discovered session list") end
-    local session = { id = session_id, status = "loading", queue = {}, transcript = Transcript.new(), info = info }
+    local session = {
+      id = session_id, cwd = workspace, status = "loading", connection_state = "attaching",
+      queue = {}, transcript = Transcript.new(), info = info,
+    }
     self.sessions[session_id] = session; self.order[#self.order + 1] = session_id; self:_changed()
-    self.client:request("session/load", { sessionId = session_id, cwd = info.cwd or self.cwd, mcpServers = {} }, function(err, result)
+    self.client:request("session/load", { sessionId = session_id, cwd = workspace, mcpServers = {} }, function(err, result)
       if err then
         self.sessions[session_id] = nil
         for index, id in ipairs(self.order) do if id == session_id then table.remove(self.order, index); break end end
         self:_changed(); return callback(err.message)
       end
-      session.status = "idle"; session.config_options = result and result.configOptions or {}; self.reuse_id = session_id
+      session.status = "idle"; session.connection_state = "attached"; session.config_options = result and result.configOptions or {}
+      if self.config.session_policy == "reuse" then self.reuse[workspace] = session_id end
       self:_changed(); self:_schedule_idle(); callback(nil, session)
     end, { timeout = 0 })
   end)

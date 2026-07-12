@@ -164,15 +164,29 @@ end)
 
 test("session dashboard highlights titles and statuses", function()
   local buf = vim.api.nvim_create_buf(false, true)
+  local entries = {
+    { id = "running-session", status = "running" }, { id = "idle-session", status = "idle" },
+    { id = "available-session", status = "available", title = "History" },
+  }
   local state = {
-    dashboard_buf = buf, config = { harness = "opencode" },
-    manager = { order = { "running-session", "idle-session" }, discovered_order = { "available-session" },
-      sessions = { ["running-session"] = { status = "running" }, ["idle-session"] = { status = "idle" } },
-      discovered = { ["available-session"] = { title = "History" } } },
+    dashboard_buf = buf, dashboard_workspace = "/tmp/project", config = { harness = "opencode" },
+    manager = { discovery = { ["/tmp/project"] = { status = "ready" } }, entries = function() return entries end },
   }
   require("acp_nvim.ui.dashboard").render(state)
   truthy(#vim.api.nvim_buf_get_extmarks(buf, require("acp_nvim.highlights").namespace, 0, -1, { details = true }) >= 4)
   vim.api.nvim_buf_delete(buf, { force = true })
+end)
+
+test("workspace resolution canonicalizes paths and rejects mixed projects", function()
+  local Workspace = require("acp_nvim.workspace")
+  equal(Workspace.canonical("/tmp"), vim.uv.fs_realpath("/tmp"))
+  local first, second = vim.fn.tempname(), vim.fn.tempname()
+  vim.fn.mkdir(first .. "/.git", "p"); vim.fn.mkdir(second .. "/.git", "p")
+  local resolved = assert(Workspace.resolve({ first .. "/a.lua" }, "/tmp"))
+  equal(resolved, assert(Workspace.canonical(first)))
+  local mixed, err = Workspace.resolve({ first .. "/a.lua", second .. "/b.lua" }, "/tmp")
+  equal(mixed, nil); truthy(err:find("multiple workspaces", 1, true))
+  vim.fn.delete(first, "rf"); vim.fn.delete(second, "rf")
 end)
 
 test("clean buffers refresh from harness-provided disk changes", function()
@@ -239,6 +253,30 @@ test("session manager reuses a session and applies the configured model", functi
   equal(#pending_prompt, 2); equal(manager.sessions.s1.status, "running")
   pending_prompt[2](nil, { stopReason = "end_turn" }); equal(manager.sessions.s1.status, "idle")
   manager:stop()
+end)
+
+test("session reuse is isolated by canonical workspace", function()
+  local calls, prompts, next_session = {}, {}, 0
+  local fake = { state = "disconnected", capabilities = {} }
+  function fake:start(cb) self.state = "ready"; cb(); return true end
+  function fake:request(method, params, cb)
+    calls[#calls + 1] = { method = method, params = params }
+    if method == "session/new" then next_session = next_session + 1; cb(nil, { sessionId = "s" .. next_session })
+    elseif method == "session/prompt" then prompts[params.sessionId] = cb end
+    return true
+  end
+  function fake:stop() return true end
+  local manager = require("acp_nvim.sessions.manager").new(assert(require("acp_nvim.config").resolve({ idle_timeout = 0 })), { client_factory = function() return fake end })
+  local a, b = assert(require("acp_nvim.workspace").canonical("/tmp/project-a")), assert(require("acp_nvim.workspace").canonical("/tmp/project-b"))
+  manager:enqueue({ instruction = "A1", prompt = "A1", workspace = a }, function() end)
+  manager:enqueue({ instruction = "B1", prompt = "B1", workspace = b }, function() end)
+  manager:enqueue({ instruction = "A2", prompt = "A2", workspace = a }, function() end)
+  equal(manager.reuse[a], "s1"); equal(manager.reuse[b], "s2")
+  equal(manager.sessions.s1.cwd, a); equal(manager.sessions.s2.cwd, b); equal(#manager.sessions.s1.queue, 1)
+  equal(#manager:entries(a), 1); equal(#manager:entries(b), 1)
+  local new_cwds = {}; for _, call in ipairs(calls) do if call.method == "session/new" then new_cwds[#new_cwds + 1] = call.params.cwd end end
+  equal(new_cwds, { a, b })
+  prompts.s1(nil, {}); prompts.s1(nil, {}); prompts.s2(nil, {}); manager:stop()
 end)
 
 test("queued session messages can be cancelled without affecting the active turn", function()

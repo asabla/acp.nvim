@@ -160,7 +160,8 @@ supplied by the harness.
 
 The dashboard uses ACP `session/list` only when the harness advertises it and
 loads selected history only when `loadSession` is supported. Unsupported
-history is simply absent.
+history is simply absent. Discovery is scoped to the canonical workspace shown
+in the dashboard header; a loading state is rendered until discovery finishes.
 
 ## Sessions and connections
 
@@ -168,6 +169,12 @@ With `session_policy = "reuse"`, messages for the project reuse one session and
 run FIFO. With `"new"`, each message creates an independent session. Connections
 start on the first send or dashboard visit, stop when Neovim exits, and stop
 after `idle_timeout` when all local sessions are idle.
+
+The harness connection is Neovim-instance scoped, while reusable session
+bindings are keyed independently by canonical workspace. Workspace identity is
+resolved when context is frozen, not when `setup()` runs. A message whose
+contexts span multiple repositories is rejected instead of being sent under an
+ambiguous working directory.
 
 State collected by the plugin is memory-only. Harness-provided session history
 can be rediscovered after reconnecting; local context and queues cannot.
