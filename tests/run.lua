@@ -160,5 +160,64 @@ test("session manager reuses a session and applies the configured model", functi
   manager:stop()
 end)
 
+test("e2e: collect two ranges, stage, send, and open transcript", function()
+  require("acp_nvim.commands").register()
+  local app = require("acp_nvim")
+  app.setup({ idle_timeout = 0 })
+  local state = app._state
+  local source_buf = vim.api.nvim_create_buf(true, false)
+  vim.api.nvim_buf_set_name(source_buf, vim.fn.tempname() .. ".lua")
+  vim.api.nvim_buf_set_lines(source_buf, 0, -1, false, { "local one = 1", "local two = 2", "return one + two" })
+  vim.api.nvim_set_current_buf(source_buf)
+  app.add_context(source_buf, 1, 1)
+  local original_input = vim.ui.input
+  vim.ui.input = function(_, callback) callback("keep this return shape") end
+  app.add_context_with_instruction(source_buf, 3, 3)
+  vim.ui.input = original_input
+  equal(#state.store:list(), 2); equal(state.store:list()[2].instruction, "keep this return shape")
+
+  local Transcript = require("acp_nvim.sessions.transcript")
+  local transcript = Transcript.new(); transcript:update({ sessionUpdate = "agent_message_chunk", content = { text = "Done" } })
+  local fake_manager = { sessions = { s1 = { id = "s1", status = "idle", queue = {}, transcript = transcript } }, order = { "s1" } }
+  function fake_manager:enqueue(message, callback) self.message = message; callback(nil, "s1") end
+  function fake_manager:stop() end
+  function fake_manager:connect(callback) callback() end
+  function fake_manager:cancel() return true end
+  state.manager = fake_manager
+
+  local context_buf = app.open_context()
+  local context_ui = require("acp_nvim.ui.context")
+  for line, id in pairs(state.context_line_ids) do
+    vim.api.nvim_win_set_cursor(0, { line, 0 }); vim.fn.maparg("x", "n", false, true).callback()
+    wait_for(function() return state.store:get(id).staged end, "context was not staged")
+  end
+  local marker
+  for index, line in ipairs(vim.api.nvim_buf_get_lines(context_buf, 0, -1, false)) do if line == context_ui.marker then marker = index end end
+  vim.bo[context_buf].modifiable = true
+  vim.api.nvim_buf_set_lines(context_buf, 2, marker - 1, false, { "Refactor both values" })
+  vim.fn.maparg("s", "n", false, true).callback()
+  wait_for(function() return #state.store:list() == 0 end, "staged contexts were not consumed")
+  truthy(fake_manager.message.prompt:find("Refactor both values", 1, true))
+  truthy(fake_manager.message.prompt:find("keep this return shape", 1, true))
+  equal(vim.api.nvim_buf_get_name(0), "acp://session/s1")
+  truthy(table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), "\n"):find("Done", 1, true))
+  vim.api.nvim_buf_delete(source_buf, { force = true }); app._reset()
+end)
+
+test("notification permission policy waits for an explicit session action", function()
+  local app = require("acp_nvim")
+  app.setup({ idle_timeout = 0, permission_presentation = "notify" })
+  local state, selected, replied = app._state, 0, nil
+  local original_notify, original_select = vim.notify, vim.ui.select
+  vim.notify = function() end
+  vim.ui.select = function(options, _, callback) selected = selected + 1; callback(options[1]) end
+  state.manager.on_permission({ sessionId = "permission-session", options = { { optionId = "once", name = "Allow once" } } }, function(value) replied = value end)
+  equal(selected, 0); truthy(state.permissions["permission-session"])
+  state.present_permission("permission-session")
+  equal(selected, 1); equal(replied.outcome.optionId, "once")
+  vim.notify, vim.ui.select = original_notify, original_select
+  app._reset()
+end)
+
 io.stdout:write(("1..%d\n"):format(count))
 if failures > 0 then vim.cmd("cquit " .. failures) end

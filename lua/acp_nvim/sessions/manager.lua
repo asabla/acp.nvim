@@ -110,6 +110,10 @@ function Manager:enqueue(message, callback)
   end)
 end
 
+function Manager:connect(callback)
+  self:_ensure_client(function(err) if callback then callback(err) end end)
+end
+
 function Manager:_update(params)
   local session = self.sessions[params.sessionId]
   if session then session.transcript:update(params); self:_changed() end

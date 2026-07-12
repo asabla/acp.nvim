@@ -83,12 +83,23 @@ function Store:move(id, offset)
   return nil, ("unknown context %s"):format(id)
 end
 
+function Store:snapshot(item)
+  item = type(item) == "table" and item or self:get(item)
+  if not item then return nil, "unknown context" end
+  local first, last = location(item)
+  return {
+    path = item.path, start_line = first, end_line = last,
+    text = vim.api.nvim_buf_is_valid(item.buf) and source(item.buf, first, last) or "",
+    instruction = item.instruction,
+  }
+end
+
 function Store:freeze_staged()
   local frozen = {}
   for _, item in ipairs(self.items) do
     if item.staged then
-      local first, last = location(item)
-      local text = vim.api.nvim_buf_is_valid(item.buf) and source(item.buf, first, last) or ""
+      local snapshot = assert(self:snapshot(item))
+      local first, last, text = snapshot.start_line, snapshot.end_line, snapshot.text
       local diagnostics = {}
       if vim.api.nvim_buf_is_valid(item.buf) then
         for _, diagnostic in ipairs(vim.diagnostic.get(item.buf, { lnum = first - 1 })) do

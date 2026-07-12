@@ -1,0 +1,100 @@
+local Config = require("acp_nvim.config")
+local Store = require("acp_nvim.context.store")
+local Prompt = require("acp_nvim.context.prompt")
+local Manager = require("acp_nvim.sessions.manager")
+
+local M = { _state = nil }
+
+local function notify_error(message) vim.notify("acp.nvim: " .. message, vim.log.levels.ERROR) end
+
+local function ensure()
+  if not M._state then M.setup({}) end
+  return M._state
+end
+
+function M.setup(opts)
+  local config, err = Config.resolve(opts)
+  if not config then error("acp.nvim: " .. err, 2) end
+  if M._state and M._state.manager then M._state.manager:stop() end
+  local state = { config = config, store = Store.new(), instruction = "", session_bufs = {}, permissions = {} }
+  state.present_permission = function(session_id)
+    local pending = state.permissions[session_id]
+    if not pending then return vim.notify("acp.nvim: this session has no pending permission", vim.log.levels.INFO) end
+    local params, reply = pending.params, pending.reply
+    vim.ui.select(params.options or {}, {
+      prompt = params.toolCall and params.toolCall.title or "ACP permission",
+      format_item = function(item) return item.name or item.kind or item.optionId end,
+    }, function(choice)
+      state.permissions[session_id] = nil
+      if choice then reply({ outcome = { outcome = "selected", optionId = choice.optionId } })
+      else reply({ outcome = { outcome = "cancelled" } }) end
+    end)
+  end
+  state.manager = Manager.new(config, {
+    on_change = function()
+      vim.schedule(function()
+        for id in pairs(state.session_bufs) do require("acp_nvim.ui.session").render(state, id) end
+        require("acp_nvim.ui.dashboard").render(state)
+      end)
+    end,
+    on_permission = function(params, reply)
+      state.permissions[params.sessionId] = { params = params, reply = reply }
+      if config.permission_presentation == "auto" then vim.schedule(function() state.present_permission(params.sessionId) end)
+      else vim.notify("ACP session " .. tostring(params.sessionId) .. " is waiting for permission; press p in its transcript") end
+    end,
+  })
+  state.send = function()
+    local contexts, freeze_error = state.store:freeze_staged()
+    if not contexts then return notify_error(freeze_error) end
+    local prompt, prompt_error = Prompt.build(state.instruction, contexts, vim.fn.getcwd())
+    if not prompt then return notify_error(prompt_error) end
+    state.manager:enqueue({ instruction = state.instruction, prompt = prompt, contexts = contexts }, function(queue_error, session_id)
+      vim.schedule(function()
+        if queue_error then return notify_error(queue_error) end
+        local ids = {}; for _, context in ipairs(contexts) do ids[#ids + 1] = context.id end
+        state.store:consume(ids); state.instruction = ""
+        require("acp_nvim.ui.context").render(state)
+        require("acp_nvim.ui.session").open(state, session_id)
+      end)
+    end)
+  end
+  M._state = state
+  local actions = {
+    add_context = {
+      normal = function() local line = vim.api.nvim_win_get_cursor(0)[1]; M.add_context(0, line, line) end,
+      visual = function() M.add_context(0, vim.fn.line("'<"), vim.fn.line("'>")) end,
+    },
+    add_context_with_instruction = {
+      normal = function() local line = vim.api.nvim_win_get_cursor(0)[1]; M.add_context_with_instruction(0, line, line) end,
+      visual = function() M.add_context_with_instruction(0, vim.fn.line("'<"), vim.fn.line("'>")) end,
+    },
+    open_context = { normal = M.open_context, visual = M.open_context },
+    open_sessions = { normal = M.open_sessions, visual = M.open_sessions },
+  }
+  for name, lhs in pairs(config.mappings) do
+    if lhs then
+      vim.keymap.set("n", lhs, actions[name].normal, { desc = "ACP " .. name:gsub("_", " ") })
+      vim.keymap.set("x", lhs, actions[name].visual, { desc = "ACP " .. name:gsub("_", " ") })
+    end
+  end
+  return M
+end
+
+function M.add_context(buf, first, last)
+  local state = ensure(); local _, err = state.store:add(buf == 0 and vim.api.nvim_get_current_buf() or buf, first, last)
+  if err then notify_error(err) end
+end
+
+function M.add_context_with_instruction(buf, first, last)
+  local state = ensure(); buf = buf == 0 and vim.api.nvim_get_current_buf() or buf
+  vim.ui.input({ prompt = "Context instruction: " }, function(input)
+    if input == nil then return end
+    local _, err = state.store:add(buf, first, last, input); if err then notify_error(err) end
+  end)
+end
+
+function M.open_context() return require("acp_nvim.ui.context").open(ensure()) end
+function M.open_sessions() return require("acp_nvim.ui.dashboard").open(ensure()) end
+function M._reset() if M._state and M._state.manager then M._state.manager:stop() end; M._state = nil end
+
+return M
