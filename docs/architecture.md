@@ -35,7 +35,7 @@ Dependencies point downward. Transport does not know ACP method names. Protocol
 code does not render buffers. UI modules invoke application actions and render
 read-only projections of state.
 
-## Planned modules
+## Implemented module boundaries
 
 ```text
 config
@@ -60,17 +60,11 @@ protocol/client
 context/store
   ephemeral contexts, staging, ordering, removal, source annotations
 
-context/capture
-  visual/line ranges, optional notes, Tree-sitter/LSP enrichment
-
 context/prompt
   immutable ACP content for one queued message
 
-sessions/registry
-  harness sessions, active state, discovery, attachment, idle lifecycle
-
-sessions/queue
-  immutable FIFO messages per session and cancellation
+sessions/manager
+  harness sessions, discovery, attachment, FIFO queues, and idle lifecycle
 
 sessions/transcript
   normalized messages, current activity, plans, tool count, diffs, failures
@@ -83,9 +77,6 @@ ui/dashboard
 
 ui/session
   concise transcript and queue detail
-
-ui/permission
-  focused handling of harness-provided permission choices
 
 buffers/reconcile
   disk-authoritative refresh and explicit handling of unsaved buffers
@@ -109,18 +100,18 @@ when the context is staged for a message, then frozen in the message snapshot.
 ### Queued message
 
 ```text
-id, instruction, frozen_contexts, harness, model,
-project_root, session_policy, state, enqueued_at
+id, instruction, composed_prompt, frozen_contexts
 ```
 
-Message states are limited to `queued`, `running`, `completed`, `failed`, and
-`cancelled`. They describe delivery/turn lifecycle, not review decisions.
+Queue membership or the session's active slot owns message lifecycle. Completed
+turn results and failures remain in the harness transcript rather than a second
+local task history.
 
 ### Session
 
 ```text
-id, harness, cwd, title, state, queue, active_message,
-transcript, config_options, last_activity
+id, state, queue, active_message, transcript, config_options,
+optional discovered session information
 ```
 
 The registry may contain provider-discovered sessions that are not attached.
@@ -135,7 +126,6 @@ current activity
 total tool-call count
 current plan
 structured diffs supplied by the harness
-usage and model metadata
 attention state
 ```
 
@@ -144,7 +134,7 @@ attention state
 ### Connection
 
 ```text
-disconnected → starting → initializing → ready → stopping → disconnected
+disconnected → starting → initializing → ready → disconnected
 ```
 
 First interaction starts the connection. Any protocol traffic or user action
@@ -176,19 +166,19 @@ first mutate normalized state and then schedule a render. Tool updates replace
 the previous state for their identifier.
 
 The ordinary session view shows messages, current activity, plans, permission
-attention, failures, and a completed tool-call count. Tool details, thoughts,
-raw input/output, and structured diffs are secondary actions. Raw JSON-RPC is
-never transcript content.
+attention, failures, a completed tool-call count, and harness-provided unified
+diffs. Tool details, thoughts, and raw input/output remain hidden. Raw JSON-RPC
+is never transcript content.
 
 ## Testing strategy
 
 - Unit tests cover framing, JSON-RPC, capability checks, configuration, context
   staging, prompt snapshots, queue semantics, and transcript normalization.
-- UI tests use real headless Neovim buffers, extmarks, mappings, commands, and
-  module reloads.
-- End-to-end tests launch a bundled fake ACP subprocess through `vim.system()`,
-  create sessions, select models, stream events, request permission, queue
-  messages, cancel turns, and inspect rendered buffers.
+- UI tests use real headless Neovim buffers, extmarks, mappings, commands,
+  existing named buffers, and repeated setup calls.
+- Integration tests launch a bundled fake ACP subprocess through `vim.system()`.
+  Deterministic fake clients exercise session creation, model selection,
+  history replay, permissions, queues, cancellation, and rendered buffers.
 - Tests never require a real harness installation or network access.
 - Every behavior-changing commit adds a regression test that fails without the
   change.

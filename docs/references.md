@@ -82,7 +82,7 @@ output, usage, and other ACP events. The first release does not invoke a package
 runner at runtime; users install the adapter executable before using the
 `codex` harness identifier.
 
-### Claude Code
+### Deferred research: Claude Code
 
 Primary reference:
 [agentclientprotocol/claude-agent-acp](https://github.com/agentclientprotocol/claude-agent-acp).
@@ -96,8 +96,8 @@ claude-agent-acp
 
 It uses the Claude Agent SDK and reports context mentions, images, tool calls,
 permission requests, edit review, TODOs, terminals, slash commands, and client
-MCP servers through ACP. As with Codex, users install the adapter; the plugin
-does not run `npx` or maintain custom launch commands in its first release.
+MCP servers through ACP. Claude Code support is not implemented in the first
+release; this research is retained for a later scope decision.
 
 ## Neovim Lua plugin conventions
 

@@ -1,16 +1,190 @@
 # acp.nvim
 
-`acp.nvim` is being rewritten as a Neovim-native client for coding harnesses
-that implement the Agent Client Protocol (ACP).
+`acp.nvim` is a Neovim-native client for coding harnesses that implement the
+[Agent Client Protocol](https://agentclientprotocol.com/). Collect code ranges,
+stage the ranges relevant to your next instruction, send an immutable message,
+and follow the harness session in a concise transcript.
 
-The first release focuses on one dependable workflow: collect code context,
-stage the relevant ranges, send a frozen contextual message to a harness
-session, and follow the resulting transcript.
+The first release supports OpenCode and Codex. It requires Neovim 0.10 or newer.
+Git is optional and is used only to attempt a three-way merge when a harness
+changes a file whose buffer has unsaved edits.
 
-The rewrite starts from a clean implementation. See
-[`docs/product.md`](docs/product.md) for the product decisions and first-release
-scope established through the design interview.
+## Installation
 
-Implementation guidance lives in [`docs/architecture.md`](docs/architecture.md),
-with primary ACP, harness, and Neovim sources recorded in
-[`docs/references.md`](docs/references.md).
+Install the plugin with your normal Neovim package manager. For `lazy.nvim`:
+
+```lua
+{
+  "asabla/acp.nvim",
+  config = function()
+    require("acp_nvim").setup()
+  end,
+}
+```
+
+The selected harness executable must be on `$PATH`:
+
+- OpenCode uses its native `opencode acp` command.
+- Codex uses the official `codex-acp` adapter executable.
+
+Run `:checkhealth acp_nvim` to verify Neovim and the selected executable.
+Harness processes are not started by `setup()`.
+
+## Configuration
+
+OpenCode example:
+
+```lua
+require("acp_nvim").setup({
+  harness = "opencode",
+  model = "openai/gpt-5.5",
+  session_policy = "reuse",
+  permission_presentation = "auto",
+  mappings = {
+    add_context = "<leader>aa",
+    add_context_with_instruction = "<leader>ai",
+    open_context = "<leader>ac",
+    open_sessions = "<leader>as",
+  },
+})
+```
+
+Codex example:
+
+```lua
+require("acp_nvim").setup({
+  harness = "codex",
+  model = "gpt-5.5",
+  session_policy = "reuse",
+  permission_presentation = "auto",
+  mappings = {
+    add_context = "<leader>aa",
+    add_context_with_instruction = "<leader>ai",
+    open_context = "<leader>ac",
+    open_sessions = "<leader>as",
+  },
+})
+```
+
+`model` is a first-class option. It is applied through the model configuration
+option advertised by ACP when a session is created. Sending fails clearly if a
+model was configured but the harness does not advertise such an option.
+
+Defaults:
+
+```lua
+{
+  harness = "opencode",
+  model = nil,
+  session_policy = "reuse",       -- "reuse" or "new"
+  permission_presentation = "auto", -- "auto" or "notify"
+  idle_timeout = 300000,
+  request_timeout = 30000,
+  mappings = {
+    add_context = false,
+    add_context_with_instruction = false,
+    open_context = false,
+    open_sessions = false,
+  },
+}
+```
+
+Mappings are opt-in and work in normal and visual mode. A normal-mode context
+captures the cursor line; a visual-mode context captures the selected lines.
+
+## Workflow
+
+1. Run `:AcpContextAdd` over a range, or use the configured mapping.
+2. Add another range with `:AcpContextAddInstruction` and enter its local note.
+3. Open `:AcpContext`.
+4. Stage contexts with `x` or stage all with `a`.
+5. Write the overall instruction above the preview marker.
+6. Press `s` or `:write` to enqueue the frozen message.
+7. Follow the transcript that opens for the target session.
+
+Context annotations use extmarks and follow edits while the buffer remains
+loaded. Staged contexts are removed only after enqueue succeeds; unstaged
+contexts remain.
+
+### Commands
+
+| Command | Purpose |
+| --- | --- |
+| `:[range]AcpContextAdd` | Add lines as context |
+| `:[range]AcpContextAddInstruction` | Add lines and prompt for a local note |
+| `:AcpContext` | Open the context staging view |
+| `:AcpSessions` | Connect lazily and open the session dashboard |
+
+### Context buffer
+
+| Key | Action |
+| --- | --- |
+| `x` | Toggle the context under the cursor |
+| `a` / `u` | Stage all / unstage all |
+| `d` | Remove context |
+| `J` / `K` | Move context down / up |
+| `<CR>` | Open its source |
+| `s` or `:write` | Send staged context |
+
+### Session buffers
+
+The transcript emphasizes user and agent messages, the current operation,
+plans, failed tools, permission attention, and the completed tool-call count.
+Raw tool inputs, outputs, and reasoning are not rendered. Harness-provided
+structured file changes appear as unified diffs under `Changes`.
+
+Press `c` to cancel the active prompt, `q` to cancel the next queued message,
+and `p` to answer a pending permission when
+`permission_presentation = "notify"`. The plugin presents exactly the choices
+supplied by the harness.
+
+The dashboard uses ACP `session/list` only when the harness advertises it and
+loads selected history only when `loadSession` is supported. Unsupported
+history is simply absent.
+
+## Sessions and connections
+
+With `session_policy = "reuse"`, messages for the project reuse one session and
+run FIFO. With `"new"`, each message creates an independent session. Connections
+start on the first send or dashboard visit, stop when Neovim exits, and stop
+after `idle_timeout` when all local sessions are idle.
+
+State collected by the plugin is memory-only. Harness-provided session history
+can be rediscovered after reconnecting; local context and queues cannot.
+
+## Buffer safety
+
+The harness edits files on disk. When a structured ACP diff matches disk state,
+clean loaded buffers refresh automatically. Dirty buffers prompt to keep their
+contents, attempt a Git three-way merge, or explicitly reload from disk. A
+failed or conflicting merge preserves the buffer.
+
+## Security
+
+Prompts can contain source, diagnostics, paths, and local instructions. They are
+sent to the selected harness. The harness subprocess inherits Neovim's
+environment and works in the current project directory. Permission requests are
+never globally auto-approved. Raw ACP logging is not enabled by this release.
+
+## Tests
+
+```sh
+pnpm test
+```
+
+The suite runs in clean headless Neovim, launches a bundled fake ACP process,
+and requires no real harness or network access.
+
+## Current limitations
+
+- Context capture is linewise; exact visual columns are not retained.
+- Tree-sitter symbols are not yet included; intersecting diagnostics are.
+- Claude Code, custom harness paths, persistence, parallel worktrees, chat UI,
+  accept/needs-changes state, rollback, and inferred Git diffs are out of scope.
+- File diffs and automatic buffer reconciliation require structured diff content
+  from the harness.
+- Usage and model metadata are not yet shown in session buffers.
+- Only one harness is configured per Neovim setup.
+
+See [product decisions](docs/product.md), [architecture](docs/architecture.md),
+and [research references](docs/references.md).

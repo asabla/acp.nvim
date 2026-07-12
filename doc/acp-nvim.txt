@@ -1,0 +1,89 @@
+*acp-nvim.txt*                        ACP coding-harness workflows for Neovim
+
+===============================================================================
+CONTENTS                                                        *acp-nvim*
+
+1. Introduction                                      |acp-nvim-introduction|
+2. Setup                                                    |acp-nvim-setup|
+3. Commands                                              |acp-nvim-commands|
+4. Context view                                          |acp-nvim-context|
+5. Sessions                                              |acp-nvim-sessions|
+6. Health and limitations                                  |acp-nvim-health|
+
+===============================================================================
+1. INTRODUCTION                                      *acp-nvim-introduction*
+
+acp.nvim collects line ranges as code context, stages them into immutable ACP
+messages, and presents concise harness session transcripts. Neovim 0.10 or
+newer is required. OpenCode and Codex are supported in the first release.
+
+===============================================================================
+2. SETUP                                                    *acp-nvim-setup*
+
+OpenCode: >lua
+  require("acp_nvim").setup({
+    harness = "opencode",
+    model = "openai/gpt-5.5",
+    session_policy = "reuse",
+    permission_presentation = "auto",
+  })
+<
+Codex: >lua
+  require("acp_nvim").setup({
+    harness = "codex",
+    model = "gpt-5.5",
+    session_policy = "reuse",
+    permission_presentation = "auto",
+  })
+<
+Available mapping fields are add_context, add_context_with_instruction,
+open_context, and open_sessions. Each is false by default or accepts a mapping
+string. See README.md for the complete defaults.
+
+===============================================================================
+3. COMMANDS                                              *acp-nvim-commands*
+
+:[range]AcpContextAdd             Add line context.
+:[range]AcpContextAddInstruction  Add context with a local instruction.
+:AcpContext                       Open the staging and instruction view.
+:AcpSessions                      Lazily connect and open session discovery.
+
+===============================================================================
+4. CONTEXT VIEW                                          *acp-nvim-context*
+
+x       Toggle staging for the context under the cursor.
+a/u     Stage all or unstage all.
+d       Remove the context under the cursor.
+J/K     Move the context down or up.
+<CR>    Open the source range.
+s       Send; equivalent to writing the acp://context buffer.
+
+Write the overall instruction above the preview marker. Sending freezes staged
+source and diagnostics. Context is removed only after enqueue succeeds.
+
+===============================================================================
+5. SESSIONS                                              *acp-nvim-sessions*
+
+The reuse policy runs messages FIFO in one project session. The new policy
+creates a session for each message. Processes start lazily and disconnect after
+five idle minutes by default or when Neovim exits.
+
+Session transcripts show messages, plans, current activity, failures, tool
+count, permissions, and harness-provided diffs. Press c to cancel an active
+prompt, q to cancel the next queued message, and p to answer a pending
+notification-mode permission.
+
+Session discovery and loading are capability-gated. No provider-specific
+history fallback is used.
+
+===============================================================================
+6. HEALTH AND LIMITATIONS                                  *acp-nvim-health*
+
+Run: >vim
+  :checkhealth acp_nvim
+<
+Context is currently linewise and memory-only. Claude Code, persistence,
+custom executable paths, inferred Git diffs, review decisions, and rollback are
+not included. See README.md for security notes and all current limitations.
+
+vim:tw=78:ts=8:noet:ft=help:norl:
