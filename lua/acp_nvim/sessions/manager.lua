@@ -122,7 +122,7 @@ function Manager:discover(callback)
     if connection_error then return callback(connection_error) end
     local session_capabilities = self.client.capabilities.sessionCapabilities
     if type(session_capabilities) ~= "table" or session_capabilities.list == nil then
-      self.discovered, self.discovered_order = {}, {}; self:_changed(); return callback(nil, {})
+      self.discovered, self.discovered_order = {}, {}; self:_changed(); self:_schedule_idle(); return callback(nil, {})
     end
     local found, order = {}, {}
     local function page(cursor)
@@ -158,7 +158,7 @@ function Manager:attach(session_id, callback)
         self:_changed(); return callback(err.message)
       end
       session.status = "idle"; session.config_options = result and result.configOptions or {}; self.reuse_id = session_id
-      self:_changed(); callback(nil, session)
+      self:_changed(); self:_schedule_idle(); callback(nil, session)
     end, { timeout = 0 })
   end)
 end

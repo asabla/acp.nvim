@@ -332,5 +332,17 @@ test("session discovery is capability-gated, paginated, and load replays transcr
   manager:stop()
 end)
 
+test("unsupported session discovery still participates in idle disconnect", function()
+  local stopped = false
+  local fake = { state = "disconnected", capabilities = {} }
+  function fake:start(cb) self.state = "ready"; cb(); return true end
+  function fake:stop() stopped = true; self.state = "disconnected"; return true end
+  local config = assert(require("acp_nvim.config").resolve({ idle_timeout = 10 }))
+  local manager = require("acp_nvim.sessions.manager").new(config, { client_factory = function() return fake end })
+  manager:discover(function(err, sessions) equal(err, nil); equal(sessions, {}) end)
+  wait_for(function() return stopped end, "idle connection did not stop")
+  equal(manager.client, nil)
+end)
+
 io.stdout:write(("1..%d\n"):format(count))
 if failures > 0 then vim.cmd("cquit " .. failures) end
