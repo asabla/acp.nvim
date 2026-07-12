@@ -61,6 +61,7 @@ require("acp_nvim").setup({
     opencode = { command = { "opencode", "acp" } },
     codex = {
       command = { "pnpm", "dlx", "@agentclientprotocol/codex-acp" },
+      model = "gpt-5.2",       -- optional default for this agent
     },
   },
   default_agent = "opencode",
@@ -96,7 +97,7 @@ require("acp_nvim").setup({
 })
 ```
 
-Either agent command can be replaced with any ACP-compatible stdio command. Commands must be non-empty lists of non-empty strings.
+Either agent command can be replaced with any ACP-compatible stdio command. Commands must be non-empty lists of non-empty strings. An optional `model` sets that agent's default for immediate and context harness runs; the agent must advertise the same model ID through ACP session config options.
 
 The `queue` configuration key and `AcpQueue*` commands remain for compatibility, but they now configure and operate the single-run context harness; they do not enable sequential dispatch.
 
@@ -111,7 +112,7 @@ Supported agents are OpenCode (`opencode acp`) and Codex through a configurable 
 
 The current mode, agent, and model are displayed in the window title. `<C-s>`, `:w`, and `:wq` submit the selected mode; `<C-a>` changes agent and `<C-m>` selects a model in Normal mode; `<Esc>` or `q` cancels without running or retaining the selection.
 
-Model selection is session-aware and provider-independent. Pressing `<C-m>` starts or reuses a session for the selected agent, then displays the models that agent advertises through ACP session config options. The chosen model is stored on that one task and reapplied immediately before its prompt, including after persistence or retry. Changing the agent clears the pending model selection. If the agent does not advertise a selectable model, the picker reports that limitation and the run continues to use the agent's default unless cancelled.
+Model selection is session-aware and provider-independent. A configured `agents.<name>.model` appears as the initial model. Pressing `<C-m>` starts or reuses a session for the selected agent, then displays the models that agent advertises through ACP session config options. The chosen model is stored on that one task and reapplied immediately before its prompt, including after persistence or retry. Changing the agent loads that agent's configured default, or the provider default when none is configured. If the agent does not advertise a selectable model, the picker reports that limitation.
 
 `:'<,'>AcpContext` and `:'<,'>AcpQueue` remain context-only compatibility commands, but new configurations normally need only an `act` mapping.
 

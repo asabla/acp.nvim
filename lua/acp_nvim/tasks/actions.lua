@@ -24,6 +24,7 @@ function M.start(app, notify)
   input_ui.open({
     title = ("ACP harness instruction · %d context%s"):format(#controller.contexts, #controller.contexts == 1 and "" or "s"),
     agent = app.config.default_agent, agents = agents.names(app.config),
+    model = app.config.agents[app.config.default_agent].model, models = agents.models(app.config),
     on_model = function(provider, callback) app.select_model(provider, controller.root, callback) end,
     on_submit = function(instruction, _, provider, model)
       local policy = app.config.queue.session_policy

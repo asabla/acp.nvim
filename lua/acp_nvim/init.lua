@@ -242,6 +242,8 @@ local function open_anchor_input(anchor)
     actions = { "run", "context" },
     agent = M.config.default_agent,
     agents = names,
+    model = M.config.agents[M.config.default_agent].model,
+    models = agents.models(M.config),
     on_model = function(provider, callback) M.select_model(provider, controller.root, callback) end,
     on_cancel = function() Anchor.detach(anchor) end,
     on_submit = function(instruction, action, provider, model)

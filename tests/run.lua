@@ -95,12 +95,40 @@ test("configuration rejects malformed and unknown agent commands", function()
   equal(resolved.prompt.scope, "selection")
   equal(resolved.persistence.project_state, false)
   equal(resolved.review.max_history, 20)
+  resolved = assert(config.resolve({ agents = { codex = { model = "configured-model" } } }))
+  equal(resolved.agents.codex.model, "configured-model")
+  equal(require("acp_nvim.agents").get(resolved, "codex").model, "configured-model")
+  equal(require("acp_nvim.agents").models(resolved).codex, "configured-model")
+  resolved, err = config.resolve({ agents = { codex = { model = "" } } })
+  equal(resolved, nil); truthy(err:match("agents.codex.model"))
   resolved, err = config.resolve({ reload_changed_buffers = "yes" })
   equal(resolved, nil); truthy(err:match("reload_changed_buffers"))
   resolved, err = config.resolve({ prompt = { scope = "wide" } })
   equal(resolved, nil); truthy(err:match("prompt.scope"))
   resolved, err = config.resolve({ review = { max_history = -1 } })
   equal(resolved, nil); truthy(err:match("review.max_history"))
+end)
+
+test("instruction input uses configured models and follows agent changes", function()
+  local Input = require("acp_nvim.ui.input")
+  local submitted
+  local original_select = vim.ui.select
+  vim.ui.select = function(_, _, callback) callback("other") end
+  local buf = Input.open({
+    title = "Configured model", agent = "fake", agents = { "fake", "other" },
+    model = "fake-default", models = { fake = "fake-default", other = "other-default" },
+    on_submit = function(_, _, agent, model) submitted = { agent = agent, model = model } end,
+  })
+  equal(Input.active.model, { value = "fake-default", name = "fake-default" })
+  vim.cmd("stopinsert")
+  vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<C-a>", true, false, true), "x", false)
+  wait_for(function() return Input.active and Input.active.agent == "other" end)
+  equal(Input.active.model, { value = "other-default", name = "other-default" })
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "Run it" })
+  vim.cmd("wq")
+  wait_for(function() return submitted ~= nil end)
+  equal(submitted, { agent = "other", model = "other-default" })
+  vim.ui.select = original_select
 end)
 
 test("ACP client capabilities encode as an empty JSON object", function()

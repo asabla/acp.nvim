@@ -1,5 +1,10 @@
 local M = { active = nil }
 
+local function model_option(value)
+  if type(value) == "string" then return { value = value, name = value } end
+  return value
+end
+
 local function close_active(active, cancelled)
   if not active then return end
   if M.active == active then M.active = nil end
@@ -75,7 +80,10 @@ function M.open(opts)
     footer = #actions > 1 and " m mode · <C-a> agent · <C-m> model · <C-s>/:w submit "
       or " <C-a> agent · <C-m> model · <C-s>/:w submit ", footer_pos = "center",
   })
-  M.active = { buf = buf, win = win, agent = opts.agent, model = nil, action = opts.action or actions[1], actions = actions, opts = opts }
+  M.active = {
+    buf = buf, win = win, agent = opts.agent, model = model_option(opts.model),
+    action = opts.action or actions[1], actions = actions, opts = opts,
+  }
   title(M.active)
   vim.api.nvim_create_autocmd("BufWriteCmd", {
     buffer = buf,
@@ -90,7 +98,11 @@ function M.open(opts)
   if #actions > 1 then vim.keymap.set("n", "m", toggle_action, { buffer = buf, desc = "Toggle ACP action mode" }) end
   vim.keymap.set("n", "<C-a>", function()
     vim.ui.select(opts.agents, { prompt = "ACP agent", default = M.active.agent }, function(choice)
-      if choice and M.active then M.active.agent, M.active.model = choice, nil; title(M.active) end
+      if choice and M.active then
+        M.active.agent = choice
+        M.active.model = model_option(opts.models and opts.models[choice] or nil)
+        title(M.active)
+      end
     end)
   end, { buffer = buf, desc = "Choose ACP agent" })
   vim.keymap.set("n", "<C-m>", function()

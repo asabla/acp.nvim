@@ -68,6 +68,9 @@ function M.resolve(opts)
     end
     local ok, err = validate_command(name, agent.command)
     if not ok then return nil, err end
+    if agent.model ~= nil and (type(agent.model) ~= "string" or agent.model == "") then
+      return nil, ("agents.%s.model must be a non-empty string when set"):format(name)
+    end
   end
   if type(config.default_agent) ~= "string" or not config.agents[config.default_agent] then
     return nil, ("default_agent %q is not configured"):format(tostring(config.default_agent))
