@@ -1,0 +1,49 @@
+local harnesses = require("acp_nvim.harnesses")
+
+local defaults = {
+  harness = "opencode",
+  model = nil,
+  session_policy = "reuse",
+  permission_presentation = "auto",
+  idle_timeout = 300000,
+  request_timeout = 30000,
+  mappings = {
+    add_context = false,
+    add_context_with_instruction = false,
+    open_context = false,
+    open_sessions = false,
+  },
+}
+
+local M = {}
+
+function M.resolve(opts)
+  if opts ~= nil and type(opts) ~= "table" then return nil, "setup options must be a table" end
+  local config = vim.tbl_deep_extend("force", vim.deepcopy(defaults), opts or {})
+  if not harnesses.get(config.harness) then return nil, ("unknown harness %q"):format(tostring(config.harness)) end
+  if config.model ~= nil and (type(config.model) ~= "string" or config.model == "") then
+    return nil, "model must be a non-empty string when set"
+  end
+  if config.session_policy ~= "reuse" and config.session_policy ~= "new" then
+    return nil, "session_policy must be 'reuse' or 'new'"
+  end
+  if config.permission_presentation ~= "auto" and config.permission_presentation ~= "notify" then
+    return nil, "permission_presentation must be 'auto' or 'notify'"
+  end
+  if type(config.idle_timeout) ~= "number" or config.idle_timeout < 0 then
+    return nil, "idle_timeout must be a non-negative number"
+  end
+  if type(config.request_timeout) ~= "number" or config.request_timeout <= 0 then
+    return nil, "request_timeout must be a positive number"
+  end
+  if type(config.mappings) ~= "table" then return nil, "mappings must be a table" end
+  for name, lhs in pairs(config.mappings) do
+    if lhs ~= false and (type(lhs) ~= "string" or lhs == "") then
+      return nil, ("mappings.%s must be false or a non-empty string"):format(name)
+    end
+  end
+  return config
+end
+
+M.defaults = defaults
+return M

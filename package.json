@@ -1,0 +1,7 @@
+{
+  "name": "acp.nvim",
+  "private": true,
+  "scripts": {
+    "test": "nvim --clean --headless -l tests/run.lua"
+  }
+}
