@@ -1,8 +1,0 @@
-{
-  "name": "acp.nvim",
-  "private": true,
-  "packageManager": "pnpm@10.11.0",
-  "scripts": {
-    "test": "nvim --clean --headless -l tests/run.lua"
-  }
-}
