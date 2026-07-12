@@ -1,0 +1,118 @@
+local Store = {}
+Store.__index = Store
+
+local namespace = vim.api.nvim_create_namespace("acp.nvim.context")
+
+local function source(buf, first, last)
+  return table.concat(vim.api.nvim_buf_get_lines(buf, first - 1, last, false), "\n")
+end
+
+local function location(item)
+  if not vim.api.nvim_buf_is_valid(item.buf) then return item.start_line, item.end_line end
+  local mark = vim.api.nvim_buf_get_extmark_by_id(item.buf, namespace, item.extmark, { details = true })
+  if #mark == 0 then return item.start_line, item.end_line end
+  return mark[1] + 1, (mark[3].end_row or mark[1]) + 1
+end
+
+function Store.new()
+  return setmetatable({ items = {}, next_id = 1 }, Store)
+end
+
+function Store:add(buf, first, last, instruction)
+  if not vim.api.nvim_buf_is_valid(buf) then return nil, "context buffer is invalid" end
+  if vim.api.nvim_buf_get_name(buf) == "" then return nil, "context requires a file-backed buffer" end
+  first, last = math.min(first, last), math.max(first, last)
+  local line_count = vim.api.nvim_buf_line_count(buf)
+  if first < 1 or last > line_count then return nil, "context range is outside the buffer" end
+  local id = self.next_id
+  self.next_id = id + 1
+  local extmark = vim.api.nvim_buf_set_extmark(buf, namespace, first - 1, 0, {
+    end_row = last - 1,
+    end_col = #vim.api.nvim_buf_get_lines(buf, last - 1, last, false)[1],
+    hl_group = "Visual",
+    sign_text = ">",
+    sign_hl_group = "DiagnosticInfo",
+    virt_text = { { (" ACP context %d"):format(id), "DiagnosticInfo" } },
+    virt_text_pos = "eol",
+  })
+  local item = {
+    id = id, buf = buf, extmark = extmark, path = vim.api.nvim_buf_get_name(buf),
+    start_line = first, end_line = last, instruction = instruction, staged = false,
+    changedtick = vim.api.nvim_buf_get_changedtick(buf),
+  }
+  self.items[#self.items + 1] = item
+  return item
+end
+
+function Store:list() return self.items end
+
+function Store:get(id)
+  for _, item in ipairs(self.items) do if item.id == id then return item end end
+end
+
+function Store:stage(id, value)
+  local item = self:get(id)
+  if not item then return nil, ("unknown context %s"):format(id) end
+  item.staged = value == nil and true or value
+  return true
+end
+
+function Store:stage_all(value)
+  for _, item in ipairs(self.items) do item.staged = value == nil and true or value end
+end
+
+function Store:remove(id)
+  for index, item in ipairs(self.items) do
+    if item.id == id then
+      if vim.api.nvim_buf_is_valid(item.buf) then pcall(vim.api.nvim_buf_del_extmark, item.buf, namespace, item.extmark) end
+      table.remove(self.items, index)
+      return true
+    end
+  end
+  return nil, ("unknown context %s"):format(id)
+end
+
+function Store:move(id, offset)
+  for index, item in ipairs(self.items) do
+    if item.id == id then
+      local target = math.max(1, math.min(#self.items, index + offset))
+      table.remove(self.items, index); table.insert(self.items, target, item)
+      return true
+    end
+  end
+  return nil, ("unknown context %s"):format(id)
+end
+
+function Store:freeze_staged()
+  local frozen = {}
+  for _, item in ipairs(self.items) do
+    if item.staged then
+      local first, last = location(item)
+      local text = vim.api.nvim_buf_is_valid(item.buf) and source(item.buf, first, last) or ""
+      local diagnostics = {}
+      if vim.api.nvim_buf_is_valid(item.buf) then
+        for _, diagnostic in ipairs(vim.diagnostic.get(item.buf, { lnum = first - 1 })) do
+          if diagnostic.lnum + 1 <= last then diagnostics[#diagnostics + 1] = diagnostic.message end
+        end
+      end
+      frozen[#frozen + 1] = {
+        id = item.id, path = item.path, start_line = first, end_line = last,
+        text = text, hash = vim.fn.sha256(text), instruction = item.instruction,
+        diagnostics = diagnostics,
+      }
+    end
+  end
+  if #frozen == 0 then return nil, "no contexts are staged" end
+  return frozen
+end
+
+function Store:consume(ids)
+  local wanted = {}
+  for _, id in ipairs(ids) do wanted[id] = true end
+  for index = #self.items, 1, -1 do
+    if wanted[self.items[index].id] then self:remove(self.items[index].id) end
+  end
+end
+
+Store.namespace = namespace
+return Store

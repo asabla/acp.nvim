@@ -99,5 +99,31 @@ test("ACP client initializes a real subprocess and receives updates", function()
   wait_for(function() return client.state == "disconnected" end, "client did not stop")
 end)
 
+test("contexts follow edits, freeze staged content, and preserve unstaged items", function()
+  local Store = require("acp_nvim.context.store")
+  local buf = vim.api.nvim_create_buf(true, false)
+  vim.api.nvim_buf_set_name(buf, vim.fn.tempname() .. ".lua")
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "one", "two", "three" })
+  local store = Store.new()
+  local first = assert(store:add(buf, 2, 2))
+  local second = assert(store:add(buf, 3, 3, "rename this"))
+  assert(store:stage(second.id))
+  vim.api.nvim_buf_set_lines(buf, 0, 0, false, { "zero" })
+  local frozen = assert(store:freeze_staged())
+  equal(#frozen, 1); equal(frozen[1].start_line, 4); equal(frozen[1].text, "three")
+  store:consume({ second.id })
+  equal(#store:list(), 1); equal(store:list()[1].id, first.id)
+  vim.api.nvim_buf_delete(buf, { force = true })
+end)
+
+test("prompt construction includes local instructions and diagnostics", function()
+  local prompt = assert(require("acp_nvim.context.prompt").build("Refactor", {{
+    path = "/tmp/main.lua", start_line = 2, end_line = 3, text = "x\ny",
+    instruction = "extract this", diagnostics = { "unused local" },
+  }}, "/tmp"))
+  truthy(prompt:find("Refactor", 1, true)); truthy(prompt:find("Local instruction: extract this", 1, true))
+  truthy(prompt:find("unused local", 1, true)); truthy(prompt:find("x\ny", 1, true))
+end)
+
 io.stdout:write(("1..%d\n"):format(count))
 if failures > 0 then vim.cmd("cquit " .. failures) end
