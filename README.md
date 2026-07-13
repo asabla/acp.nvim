@@ -297,3 +297,7 @@ and requires no real harness or network access.
 
 See [product decisions](docs/product.md), [architecture](docs/architecture.md),
 and [research references](docs/references.md).
+
+## License
+
+acp.nvim is released under the [MIT License](LICENSE).

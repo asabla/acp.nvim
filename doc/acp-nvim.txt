@@ -132,4 +132,6 @@ Context is currently linewise and memory-only. Claude Code, persistence,
 custom executable paths, inferred Git diffs, review decisions, and rollback are
 not included. See README.md for security notes and all current limitations.
 
+acp.nvim is released under the MIT License. See LICENSE in the plugin root.
+
 vim:tw=78:ts=8:noet:ft=help:norl:
