@@ -54,7 +54,12 @@ The current implementation follows these rules:
 
 ### OpenCode
 
-Primary reference: [OpenCode ACP support](https://opencode.ai/docs/acp/).
+Primary references:
+
+- [OpenCode installation](https://opencode.ai/docs/#install)
+- [OpenCode providers](https://opencode.ai/docs/providers/)
+- [OpenCode models](https://opencode.ai/docs/models/)
+- [OpenCode ACP support](https://opencode.ai/docs/acp/)
 
 OpenCode's [CLI session commands](https://opencode.ai/docs/cli/#session) expose
 `opencode session list` as the native all-session view. Its ACP endpoint likewise
@@ -68,12 +73,18 @@ opencode acp
 
 Its documented ACP integration includes built-in tools, permissions, configured
 MCP servers, project instructions, formatters, and linters. Model identifiers
-use OpenCode's provider/model form.
+use OpenCode's provider/model form. Provider credentials added with `/connect`
+are stored by OpenCode; `opencode auth list` verifies them. Providers that rely
+on environment credentials instead inherit those variables from Neovim.
 
 ### Codex
 
-Primary reference:
-[agentclientprotocol/codex-acp](https://github.com/agentclientprotocol/codex-acp).
+Primary references:
+
+- [agentclientprotocol/codex-acp](https://github.com/agentclientprotocol/codex-acp)
+- [Codex adapter authentication methods](https://github.com/agentclientprotocol/codex-acp/blob/main/src/CodexAuthMethod.ts)
+- [Codex adapter login command](https://github.com/agentclientprotocol/codex-acp/blob/main/src/login.ts)
+- [Using Codex with a ChatGPT plan](https://help.openai.com/en/articles/11369540-using-codex-with-chatgpt)
 
 Codex ACP is currently supplied by the official `@agentclientprotocol/codex-acp`
 adapter. The installed package exposes this executable:
@@ -87,6 +98,13 @@ selection, reasoning, plans, commands, file changes, permissions, terminal
 output, usage, and other ACP events. The current release does not invoke a
 package runner at runtime; users install the adapter executable before using the
 `codex` harness identifier.
+
+The adapter supports ChatGPT, API-key, and capability-gated custom-gateway
+authentication. acp.nvim does not currently call ACP `authenticate` or
+advertise the gateway auth capability. Users therefore authenticate ChatGPT in
+advance with `codex-acp login`, or set `CODEX_API_KEY`/`OPENAI_API_KEY` together
+with `DEFAULT_AUTH_REQUEST={"methodId":"api-key"}` in Neovim's inherited
+environment. The adapter gives `CODEX_API_KEY` precedence.
 
 ### Deferred research: Claude Code
 

@@ -35,6 +35,109 @@ It communicates with coding agents through the
 - Git is optional. It is used only to attempt a three-way merge when a harness
   changes a file whose buffer has unsaved edits.
 
+## Agent setup
+
+acp.nvim starts the configured agent as a subprocess. Install and authenticate
+that agent before opening a session; acp.nvim does not install agents, manage
+provider accounts, or store credentials. The subprocess inherits Neovim's
+environment, so environment-based credentials must be available to the process
+that launches `nvim`.
+
+### OpenCode (default)
+
+Install OpenCode using one of its documented methods:
+
+```sh
+# Installer
+curl -fsSL https://opencode.ai/install | bash
+
+# Homebrew (macOS or Linux)
+brew install anomalyco/tap/opencode
+
+# npm
+npm install -g opencode-ai
+```
+
+See the [OpenCode installation guide](https://opencode.ai/docs/#install) for
+Windows, Arch Linux, alternative package managers, Docker, and release
+binaries. Confirm that the installed command is discoverable:
+
+```sh
+opencode --version
+```
+
+Then run `opencode`, enter `/connect`, select an LLM provider, and complete the
+provider's prompts. Use `/models` to select a model. The
+[OpenCode provider guide](https://opencode.ai/docs/providers/) covers
+provider-specific credentials and configuration. OpenCode stores credentials
+added through `/connect` in its user data directory. Verify configured
+credentials after leaving the TUI:
+
+```sh
+opencode auth list
+```
+
+Some providers, including Amazon Bedrock, use environment credentials instead
+and therefore do not appear in `opencode auth list`. Export those provider
+variables before launching Neovim. acp.nvim starts `opencode acp` automatically;
+do not add `acp` to the `harness` setting.
+
+### Codex
+
+The `codex` harness launches the official
+[`@agentclientprotocol/codex-acp`](https://github.com/agentclientprotocol/codex-acp)
+adapter directly, so install its executable globally rather than relying on a
+one-shot `npx` command:
+
+```sh
+npm install -g @agentclientprotocol/codex-acp
+codex-acp --version
+```
+
+The adapter includes a compatible Codex dependency. Choose one authentication
+path before starting Neovim:
+
+**ChatGPT account:** run the adapter's login command once and finish the browser
+flow. The resulting Codex login is reused by later `codex-acp` processes.
+
+```sh
+codex-acp login
+```
+
+**OpenAI API key:** make the key and the adapter's API-key auth selection
+available to Neovim's environment. `CODEX_API_KEY` takes precedence;
+`OPENAI_API_KEY` is also supported as a fallback.
+
+```sh
+export CODEX_API_KEY="<api-key>"
+export DEFAULT_AUTH_REQUEST='{"methodId":"api-key"}'
+nvim
+```
+
+Use your shell's secure credential integration rather than committing a key to
+your Neovim configuration. GUI launchers may not inherit shell variables; in
+that case, configure the launcher's environment or start Neovim from the shell
+where the variables are set.
+
+acp.nvim does not yet send ACP `authenticate` requests. The pre-authenticated
+ChatGPT flow and `DEFAULT_AUTH_REQUEST` API-key flow above avoid that missing
+client step. Interactive authentication offered by the adapter and custom
+gateway authentication are not currently available through acp.nvim.
+
+### Troubleshooting agent setup
+
+After configuring acp.nvim, restart Neovim and run `:checkhealth acp_nvim`. The
+health check verifies the configured executable, Neovim version, and Snacks; it
+does not contact the provider or validate credentials.
+
+| Symptom | Check |
+| --- | --- |
+| The health check reports a missing executable | Run `:echo exepath('opencode')` or `:echo exepath('codex-acp')`. Reinstall the agent or fix the environment used to launch Neovim. |
+| OpenCode reports no provider or model | Run `opencode`, use `/connect`, select a model with `/models`, then verify stored credentials with `opencode auth list`. For environment-based providers, confirm their variables exist before starting Neovim. |
+| Codex says authentication is required | Run `codex-acp login`, or provide an API key and `DEFAULT_AUTH_REQUEST` exactly as shown above, then restart Neovim. |
+| The agent works in a terminal but not in GUI Neovim | The GUI did not inherit the same `PATH` or credential variables. Configure its launch environment or start `nvim` from the working shell. |
+| Authentication changed while Neovim was open | Restart Neovim so the next agent subprocess sees the new login or environment. |
+
 ## Quick start
 
 Install the plugin with your normal Neovim package manager. This `lazy.nvim`
@@ -64,16 +167,8 @@ spec selects OpenCode and opts into a small set of example mappings:
 }
 ```
 
-Before opening a session, make sure the selected harness executable is on
-`$PATH`:
-
-- `harness = "opencode"` uses the native `opencode acp` command from
-  [OpenCode](https://opencode.ai/docs/acp/).
-- `harness = "codex"` uses the official
-  [`codex-acp`](https://github.com/agentclientprotocol/codex-acp) adapter.
-
-Restart Neovim and verify the Neovim version, Snacks dependency, and selected
-harness executable:
+Complete the agent setup above for the selected `harness`, restart Neovim, and
+verify the Neovim version, Snacks dependency, and agent executable:
 
 ```vim
 :checkhealth acp_nvim
@@ -336,6 +431,8 @@ and requires no real harness or network access.
   exist. They remain visible in the picker, but the harness may refuse to load
   their transcripts until the directory is restored.
 - Usage and model metadata are not yet shown in session buffers.
+- ACP interactive authentication is not implemented; use the documented
+  pre-authentication or inherited API-key flow for the selected harness.
 - Only one harness is configured per Neovim setup.
 
 See [product behavior and scope](docs/product.md),

@@ -20,6 +20,31 @@ newer is required. The current pre-release supports OpenCode and Codex.
 ===============================================================================
 2. SETUP                                                    *acp-nvim-setup*
 
+Install and authenticate the selected harness before opening a session.
+acp.nvim inherits credentials from Neovim's environment and does not store
+them. See the Agent setup section in README.md for every installation option
+and troubleshooting guidance.
+
+For OpenCode, confirm that `opencode --version` succeeds, run `opencode`, and
+use `/connect` to authenticate an LLM provider. Use `/models` to select a
+model. `opencode auth list` shows credentials stored by OpenCode.
+Environment-based providers must instead be available to the process that
+launches Neovim.
+
+For Codex, install the adapter and choose one authentication path: >sh
+  npm install -g @agentclientprotocol/codex-acp
+  codex-acp --version
+
+  # ChatGPT browser login
+  codex-acp login
+<
+For API-key authentication, export CODEX_API_KEY (or OPENAI_API_KEY) and this
+non-secret adapter setting before launching Neovim: >sh
+  export DEFAULT_AUTH_REQUEST='{"methodId":"api-key"}'
+<
+acp.nvim does not yet send ACP authenticate requests, so custom gateway and
+other interactive adapter authentication are unavailable.
+
 OpenCode: >lua
   require("acp_nvim").setup({
     harness = "opencode",
