@@ -415,11 +415,12 @@ enabled by this release.
 ## Tests
 
 ```sh
-pnpm test
+nvim --clean --headless -l tests/run.lua
 ```
 
 The suite runs in clean headless Neovim, launches a bundled fake ACP process,
-and requires no real harness or network access.
+and requires no real harness or network access. `pnpm test` runs the same
+command as an optional convenience wrapper.
 
 ## Getting help
 
@@ -448,6 +449,12 @@ steps described there, after removing source code and credentials.
 See [product behavior and scope](docs/product.md),
 [architecture](docs/architecture.md), and
 [research references](docs/references.md).
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for development, testing, documentation,
+and pull request expectations. Maintainers can follow the validated tag and
+GitHub Release process in [RELEASING.md](RELEASING.md).
 
 ## License
 
