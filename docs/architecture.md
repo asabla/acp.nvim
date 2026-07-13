@@ -66,7 +66,8 @@ context/prompt
   immutable ACP content for one queued message
 
 sessions/manager
-  harness sessions, discovery, attachment, FIFO queues, and idle lifecycle
+  harness sessions, discovery, attachment, default and explicit-target FIFO
+  queues, and idle lifecycle
 
 sessions/transcript
   normalized messages, current activity, plans, tool count, diffs, failures
@@ -167,6 +168,17 @@ negotiated `session/resume` or `session/load`. Load replay is idempotent by
 stage contexts → freeze/enqueue → remove staged contexts
 → create/attach session if needed → prompt turn → next queued message
 ```
+
+### Explicit-session message
+
+```text
+stage contexts → freeze message → discover matching-workspace sessions
+→ select or cancel → load/resume selected session → enqueue FIFO → prompt turn
+```
+
+Selection does not consume context. Only a successful enqueue does. A selected
+session must have the same canonical workspace as the frozen message. Under the
+reuse policy it becomes the reuse binding for subsequent workspace messages.
 
 ### Fresh-session message
 

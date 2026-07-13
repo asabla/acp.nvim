@@ -149,8 +149,9 @@ instead of a fraction.
 4. Stage contexts with `x` or stage all with `a`.
 5. Press `e` to enter the overall-instruction pane and write the task.
 6. Press `<C-s>` from the instruction pane, or `s` from the context list, to
-   enqueue the frozen message. Sending a blank instruction opens the focused
-   multiline prompt.
+   enqueue the frozen message under `session_policy`. Use normal-mode `S` from
+   either pane to choose an existing session for the context workspace first.
+   Sending a blank instruction opens the focused multiline prompt.
 7. Follow the transcript that opens for the target session.
 
 Context annotations use extmarks and follow edits while the buffer remains
@@ -185,9 +186,12 @@ highlighting.
 | `J` / `K` | Move context down / up |
 | `<CR>` | Open its source |
 | `s` | Send staged context |
+| `S` | Choose a workspace session and send staged context |
 
-In the instruction pane, `<C-s>` or `:write` sends and normal-mode `q`
-closes the workbench while retaining the draft.
+In the instruction pane, `<C-s>` or `:write` sends under the configured policy;
+normal-mode `S` opens the session picker, and normal-mode `q` closes the
+workbench while retaining the draft. Ctrl+Shift+S is intentionally not a
+default because many terminals cannot distinguish it reliably from Ctrl+S.
 
 ### Highlights
 
@@ -225,6 +229,13 @@ session list, so sessions from other working directories remain discoverable.
 Their reported working directories are shown and are used when loading them.
 Selecting an attached session opens its transcript; selecting a historical
 session loads its history first.
+
+Choosing a session from the context workbench is workspace-safe: only sessions
+whose canonical `cwd` matches the frozen context are offered. A running session
+accepts the message into its FIFO queue. Detached and historical sessions are
+resumed or loaded before enqueueing. Cancelling selection or failing to attach
+preserves the staged context and instruction. Under `session_policy = "reuse"`,
+the selected session becomes that workspace's reused session for later sends.
 
 ## Sessions and connections
 

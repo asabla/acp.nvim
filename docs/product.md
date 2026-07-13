@@ -18,7 +18,7 @@ The first release is useful when a developer can reliably:
 3. Open a context view and inspect the complete working set.
 4. Stage the contexts needed for the next message.
 5. Write one overall instruction.
-6. Send the frozen message to a configured harness session.
+6. Send under the configured policy or choose an existing workspace session.
 7. Follow a human-facing transcript through completion.
 
 ## Context working set
@@ -64,6 +64,12 @@ The default policy reuses the current project session and queues later messages
 while one prompt is active. Cancelling the active prompt preserves the session
 and allows its next message to start. The alternative policy creates a fresh
 session per message, allowing independent sessions to run concurrently.
+
+An explicit send may target any listed session whose canonical workspace
+matches the frozen context. Historical or detached targets are loaded or
+resumed before enqueueing, and running targets receive the message FIFO. Under
+the reuse policy, explicit selection replaces the workspace's reuse binding.
+Cancelling selection leaves the context working set unchanged.
 
 Connections belong to one Neovim instance. They start lazily when the user
 first opens the session picker, explores sessions, attaches, or sends work.

@@ -70,13 +70,17 @@ J/K     Move the context down or up.
 e       Focus the overall-instruction pane.
 <CR>    Open the source range.
 s       Send the staged context.
+S       Choose a workspace session and send the staged context.
 
 The context workbench contains separate context-list, source-preview, and
 overall-instruction panes. Sending freezes staged source and diagnostics.
 Context is removed only after enqueue succeeds. [ ] is unstaged and [x] is
 staged. Press e from the list to focus the instruction pane. <C-s> or :write
-from that pane sends; normal-mode q closes while retaining the draft. Sending
-with a blank instruction opens the focused multiline input instead of failing.
+from that pane sends under session_policy; normal-mode S first chooses an
+existing session for the context workspace. Cancelling that picker retains the
+draft and staged context. Normal-mode q closes while retaining the draft.
+Sending with a blank instruction opens the focused multiline input instead of
+failing.
 
 Views link AcpNvimTitle, AcpNvimHelp, AcpNvimMarker, AcpNvimSource,
 AcpNvimStaged, AcpNvimUnstaged, AcpNvimCode, AcpNvimUser, AcpNvimAgent,
@@ -104,6 +108,13 @@ notification-mode permission.
 
 The Snacks session picker previews attached transcripts, refreshes live status,
 and uses <CR> to open or load a session.
+
+From the context list or instruction pane, normal-mode S opens a send-target
+picker containing only sessions whose canonical workspace matches the staged
+context. Selecting a running session queues the message FIFO. Detached or
+historical sessions are reattached first. With the reuse policy, the selected
+session becomes the workspace's reused session. Ctrl+Shift+S is not a default
+because terminals do not distinguish it from Ctrl+S reliably.
 
 Session discovery and loading are capability-gated. No provider-specific
 history fallback is used.
