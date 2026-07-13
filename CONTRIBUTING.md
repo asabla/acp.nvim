@@ -65,6 +65,10 @@ git diff --check
 help lines at 79 columns or fewer and give public commands and options stable
 help tags.
 
+The README workflow recording is reproducible. See the
+[demo recording guide](scripts/demo/README.md) before changing its tape,
+fixture, harness, or exported assets.
+
 No project-wide Lua formatter or static-analysis command is configured yet.
 Match the compact local style and avoid unrelated formatting churn.
 

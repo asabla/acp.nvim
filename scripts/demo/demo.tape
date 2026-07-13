@@ -2,7 +2,7 @@ Output docs/assets/demo.gif
 
 Require nvim
 
-Set Shell "zsh"
+Set Shell "bash"
 Set FontSize 18
 Set Width 1200
 Set Height 720

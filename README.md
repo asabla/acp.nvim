@@ -14,6 +14,12 @@ It communicates with coding agents through the
 > acp.nvim is pre-release software. The documented workflow is implemented and
 > tested, but the public API may still change before the first stable release.
 
+![Animated acp.nvim workflow showing code selection, staged context, an instruction, agent progress, and a structured diff](docs/assets/demo.gif)
+
+*Select a range, stage it with an instruction, and follow the ACP session. This
+recording uses the repository's deterministic local demo harness and does not
+contact a model provider. [View the static frame](docs/assets/demo.png).*
+
 ## Features
 
 - **Staged code context:** collect line ranges, attach per-range instructions,

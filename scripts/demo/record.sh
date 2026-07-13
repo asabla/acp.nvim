@@ -5,6 +5,13 @@ root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 default_data_home=${XDG_DATA_HOME:-"${HOME}/.local/share"}
 snacks=${SNACKS_NVIM_PATH:-"${default_data_home}/nvim/lazy/snacks.nvim"}
 
+for executable in bash nvim vhs ffmpeg; do
+  if ! command -v "${executable}" >/dev/null 2>&1; then
+    echo "required executable is unavailable: ${executable}" >&2
+    exit 1
+  fi
+done
+
 if [ ! -f "${snacks}/lua/snacks/init.lua" ]; then
   echo "snacks.nvim was not found at ${snacks}" >&2
   echo "Set SNACKS_NVIM_PATH to an existing snacks.nvim checkout." >&2
