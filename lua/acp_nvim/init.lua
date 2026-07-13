@@ -92,10 +92,7 @@ function M.setup(opts)
     local paths = {}; for _, context in ipairs(contexts) do paths[#paths + 1] = context.path end
     local workspace, workspace_error = Workspace.resolve(paths, vim.fn.getcwd())
     if not workspace then return notify_error(workspace_error) end
-    local function enqueue(session_id)
-      local prompt, prompt_error = Prompt.build(state.instruction, contexts, workspace)
-      if not prompt then return notify_error(prompt_error) end
-      local message = { instruction = state.instruction, prompt = prompt, contexts = contexts, workspace = workspace }
+    local function enqueue(session_id, message)
       local callback = function(queue_error, queued_session_id)
         vim.schedule(function()
           if queue_error then return notify_error(queue_error) end
@@ -111,8 +108,14 @@ function M.setup(opts)
       else state.manager:enqueue(message, callback) end
     end
     local function submit()
-      if not select_session then return enqueue() end
-      local picker, picker_error = require("acp_nvim.ui.dashboard").select(state, workspace, enqueue)
+      local instruction = state.instruction
+      local prompt, prompt_error = Prompt.build(instruction, contexts, workspace)
+      if not prompt then return notify_error(prompt_error) end
+      local message = { instruction = instruction, prompt = prompt, contexts = contexts, workspace = workspace }
+      if not select_session then return enqueue(nil, message) end
+      local picker, picker_error = require("acp_nvim.ui.dashboard").select(state, workspace, function(session_id)
+        enqueue(session_id, message)
+      end)
       if not picker and picker_error then notify_error(picker_error) end
     end
     if state.instruction:match("^%s*$") then

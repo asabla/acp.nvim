@@ -852,9 +852,11 @@ test("e2e: choose a workspace session without consuming context on picker cancel
 
   vim.fn.maparg("S", "n", false, true).callback()
   local picker = state.session_picker
+  state.instruction = "Changed after the picker opened"
   picker.opts.confirm(picker, picker.opts.items[1])
   wait_for(function() return fake_manager.message ~= nil and #state.store:list() == 0 end, "selected session did not receive context")
   equal(fake_manager.target, "target"); equal(fake_manager.message.workspace, workspace)
+  equal(fake_manager.message.instruction, "Continue in the selected session")
   equal(vim.api.nvim_buf_get_name(0), "acp://session/target")
   truthy(table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), "\n"):find("Continued", 1, true))
   vim.api.nvim_buf_delete(source_buf, { force = true }); app._reset()
