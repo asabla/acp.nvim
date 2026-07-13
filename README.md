@@ -138,6 +138,9 @@ does not contact the provider or validate credentials.
 | The agent works in a terminal but not in GUI Neovim | The GUI did not inherit the same `PATH` or credential variables. Configure its launch environment or start `nvim` from the working shell. |
 | Authentication changed while Neovim was open | Restart Neovim so the next agent subprocess sees the new login or environment. |
 
+For context, session, permission, and buffer-update failures, see the full
+[troubleshooting guide](docs/troubleshooting.md).
+
 ## Quick start
 
 Install the plugin with your normal Neovim package manager. This `lazy.nvim`
@@ -417,6 +420,13 @@ pnpm test
 
 The suite runs in clean headless Neovim, launches a bundled fake ACP process,
 and requires no real harness or network access.
+
+## Getting help
+
+Run `:checkhealth acp_nvim` and review the
+[troubleshooting guide](docs/troubleshooting.md). When reporting a problem,
+include the versions, health output, minimal configuration, and reproduction
+steps described there, after removing source code and credentials.
 
 ## Current limitations
 

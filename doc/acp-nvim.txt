@@ -312,6 +312,8 @@ Run: >vim
 <
 The health check verifies the Neovim version, selected harness executable, and
 Snacks presentation dependency. It does not validate provider credentials.
+For context, session, permission, and buffer-update failures, see
+docs/troubleshooting.md in the plugin root.
 
 Context is currently linewise and memory-only. Claude Code, persistence,
 custom executable paths, inferred Git diffs, review decisions, and rollback are
