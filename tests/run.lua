@@ -498,6 +498,65 @@ test("session reuse is isolated by canonical workspace", function()
   prompts.s1(nil, {}); prompts.s1(nil, {}); prompts.s2(nil, {}); manager:stop()
 end)
 
+test("explicit enqueue targets a running session and adopts it for reuse", function()
+  local changed, prompt_calls = 0, 0
+  local fake = { state = "disconnected", capabilities = {} }
+  function fake:start(cb) self.state = "ready"; cb(); return true end
+  function fake:request(method)
+    if method == "session/prompt" then prompt_calls = prompt_calls + 1 end
+    return true
+  end
+  function fake:stop() self.state = "disconnected"; return true end
+  local manager = require("acp_nvim.sessions.manager").new(assert(require("acp_nvim.config").resolve({ idle_timeout = 0 })), {
+    cwd = "/tmp",
+    client_factory = function() return fake end,
+    on_change = function() changed = changed + 1 end,
+  })
+  local workspace = manager.process_cwd
+  manager.sessions.target = {
+    id = "target", cwd = workspace, status = "running", connection_state = "attached",
+    queue = {}, transcript = require("acp_nvim.sessions.transcript").new(),
+  }
+  manager.order = { "target" }
+  local accepted
+  manager:enqueue_to("target", { instruction = "follow up", prompt = "follow up", workspace = workspace }, function(err, session_id, message_id)
+    equal(err, nil); accepted = { session_id, message_id }
+  end)
+  equal(accepted, { "target", 1 }); equal(#manager.sessions.target.queue, 1)
+  equal(prompt_calls, 0); equal(manager.reuse[workspace], "target"); truthy(changed > 0)
+  local mismatch
+  manager:enqueue_to("target", { instruction = "wrong", prompt = "wrong", workspace = "/other" }, function(err) mismatch = err end)
+  truthy(mismatch:find(("cannot send context for /other to session target in %s"):format(workspace), 1, true))
+  equal(#manager.sessions.target.queue, 1)
+  manager:stop()
+end)
+
+test("explicit enqueue loads a discovered session before prompting it", function()
+  local calls, prompt_callback = {}, nil
+  local fake = { state = "disconnected", capabilities = { loadSession = true } }
+  function fake:start(cb) self.state = "ready"; cb(); return true end
+  function fake:request(method, params, cb)
+    calls[#calls + 1] = { method = method, params = vim.deepcopy(params) }
+    if method == "session/load" then cb(nil, {})
+    elseif method == "session/prompt" then prompt_callback = cb end
+    return true
+  end
+  function fake:stop() self.state = "disconnected"; return true end
+  local manager = require("acp_nvim.sessions.manager").new(assert(require("acp_nvim.config").resolve({ idle_timeout = 0 })), {
+    cwd = "/tmp", client_factory = function() return fake end,
+  })
+  local workspace = manager.process_cwd
+  manager.discovered.history = { sessionId = "history", cwd = workspace, title = "Earlier" }
+  local accepted
+  manager:enqueue_to("history", { instruction = "continue", prompt = "continue", workspace = workspace }, function(err, session_id)
+    equal(err, nil); accepted = session_id
+  end)
+  equal(accepted, "history"); equal(calls[1].method, "session/load"); equal(calls[1].params.cwd, workspace)
+  equal(calls[2].method, "session/prompt"); equal(calls[2].params.sessionId, "history")
+  equal(manager.sessions.history.status, "running"); equal(manager.reuse[workspace], "history")
+  prompt_callback(nil, {}); manager:stop()
+end)
+
 test("idle disconnect preserves reuse and resumes the same session", function()
   local clients, calls, next_session = {}, {}, 0
   local function factory(opts)

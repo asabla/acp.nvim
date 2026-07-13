@@ -167,6 +167,18 @@ function Manager:_dispatch(session)
   end, { timeout = 0 })
 end
 
+function Manager:_enqueue_session(session, message, workspace, callback)
+  self:_ensure_attached(session, function(attach_error)
+    if attach_error then return callback(attach_error) end
+    if self.config.session_policy == "reuse" then self.reuse[workspace] = session.id end
+    local queued_message = vim.deepcopy(message)
+    queued_message.workspace = workspace; queued_message.id = self.next_message_id
+    self.next_message_id = self.next_message_id + 1
+    session.queue[#session.queue + 1] = queued_message
+    self:_changed(); callback(nil, session.id, queued_message.id); self:_dispatch(session)
+  end)
+end
+
 function Manager:enqueue(message, callback)
   local workspace, workspace_error = Workspace.canonical(message.workspace or self.process_cwd)
   if not workspace then return callback(workspace_error) end
@@ -174,19 +186,35 @@ function Manager:enqueue(message, callback)
     if connection_error then return callback(connection_error) end
     local reuse_id = self.config.session_policy == "reuse" and self.reuse[workspace] or nil
     local existing = reuse_id and self.sessions[reuse_id] or nil
-    local function queued(err, session)
-      if err then return callback(err) end
-      self:_ensure_attached(session, function(attach_error)
-        if attach_error then return callback(attach_error) end
-        if self.config.session_policy == "reuse" then self.reuse[workspace] = session.id end
-        local queued_message = vim.deepcopy(message)
-        queued_message.workspace = workspace; queued_message.id = self.next_message_id
-        self.next_message_id = self.next_message_id + 1
-        session.queue[#session.queue + 1] = queued_message
-        callback(nil, session.id, queued_message.id); self:_dispatch(session)
+    if existing then
+      self:_enqueue_session(existing, message, workspace, callback)
+    else
+      self:_new_session(workspace, function(err, session)
+        if err then return callback(err) end
+        self:_enqueue_session(session, message, workspace, callback)
       end)
     end
-    if existing then queued(nil, existing) else self:_new_session(workspace, queued) end
+  end)
+end
+
+function Manager:enqueue_to(session_id, message, callback)
+  local workspace, workspace_error = Workspace.canonical(message.workspace or self.process_cwd)
+  if not workspace then return callback(workspace_error) end
+  local session, info = self.sessions[session_id], self.discovered[session_id]
+  if not session and not info then
+    return callback(("cannot send to session %s because it has not been discovered"):format(session_id))
+  end
+  local session_workspace = assert(Workspace.canonical((session and session.cwd) or info.cwd))
+  if session_workspace ~= workspace then
+    return callback(("cannot send context for %s to session %s in %s"):format(workspace, session_id, session_workspace))
+  end
+  self:_ensure_client(function(connection_error)
+    if connection_error then return callback(connection_error) end
+    if session then return self:_enqueue_session(session, message, workspace, callback) end
+    self:attach(session_id, function(attach_error, attached)
+      if attach_error then return callback(attach_error) end
+      self:_enqueue_session(attached, message, workspace, callback)
+    end)
   end)
 end
 
