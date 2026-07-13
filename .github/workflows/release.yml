@@ -1,0 +1,102 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  NVIM_LOG_FILE: /tmp/acp-nvim.log
+
+jobs:
+  validate:
+    name: Validate tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out repository history
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+
+      - name: Require a stable SemVer tag on main
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${RELEASE_TAG}" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "Expected a stable tag in the form vMAJOR.MINOR.PATCH: ${RELEASE_TAG}" >&2
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "${GITHUB_SHA}" origin/main; then
+            echo "Release tag must point to a commit on main: ${GITHUB_SHA}" >&2
+            exit 1
+          fi
+
+  test:
+    name: Neovim ${{ matrix.neovim }}
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        neovim:
+          - v0.10.4
+          - stable
+
+    steps:
+      - name: Check out release tag
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Install Neovim
+        env:
+          NVIM_VERSION: ${{ matrix.neovim }}
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location \
+            --output nvim.tar.gz \
+            "https://github.com/neovim/neovim/releases/download/${NVIM_VERSION}/nvim-linux-x86_64.tar.gz"
+          tar --extract --gzip --file nvim.tar.gz
+          echo "${PWD}/nvim-linux-x86_64/bin" >> "${GITHUB_PATH}"
+
+      - name: Run tests
+        run: nvim --clean --headless -l tests/run.lua
+
+      - name: Validate Vim help
+        run: |
+          nvim --clean --headless -n -u NONE "+helptags doc" "+qa"
+          awk 'length($0) > 79 { print FNR ":" length($0) ":" $0; invalid = 1 } END { exit invalid }' doc/acp-nvim.txt
+
+  publish:
+    name: Publish GitHub Release
+    needs:
+      - validate
+      - test
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RELEASE_TAG: ${{ github.ref_name }}
+    steps:
+      - name: Create release with generated notes
+        run: |
+          set -euo pipefail
+          if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
+            echo "Release already exists: ${RELEASE_TAG}"
+            exit 0
+          fi
+          gh release create "${RELEASE_TAG}" \
+            --fail-on-no-commits \
+            --generate-notes \
+            --verify-tag

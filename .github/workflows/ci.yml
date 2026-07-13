@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NVIM_LOG_FILE: /tmp/acp-nvim.log
+
+jobs:
+  test:
+    name: Neovim ${{ matrix.neovim }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        neovim:
+          - v0.10.4
+          - stable
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Install Neovim
+        env:
+          NVIM_VERSION: ${{ matrix.neovim }}
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location \
+            --output nvim.tar.gz \
+            "https://github.com/neovim/neovim/releases/download/${NVIM_VERSION}/nvim-linux-x86_64.tar.gz"
+          tar --extract --gzip --file nvim.tar.gz
+          echo "${PWD}/nvim-linux-x86_64/bin" >> "${GITHUB_PATH}"
+
+      - name: Show Neovim version
+        run: nvim --version
+
+      - name: Run tests
+        run: nvim --clean --headless -l tests/run.lua
+
+      - name: Validate Vim help
+        run: |
+          nvim --clean --headless -n -u NONE "+helptags doc" "+qa"
+          awk 'length($0) > 79 { print FNR ":" length($0) ":" $0; invalid = 1 } END { exit invalid }' doc/acp-nvim.txt

@@ -1,5 +1,7 @@
 # acp.nvim
 
+[![CI](https://github.com/asabla/acp.nvim/actions/workflows/ci.yml/badge.svg)](https://github.com/asabla/acp.nvim/actions/workflows/ci.yml)
+
 `acp.nvim` turns selected code ranges into staged instructions for coding agents.
 Collect related ranges across files in one workspace, attach local notes, choose
 what belongs in the next message, and follow the resulting agent session without
@@ -420,7 +422,8 @@ nvim --clean --headless -l tests/run.lua
 
 The suite runs in clean headless Neovim, launches a bundled fake ACP process,
 and requires no real harness or network access. `pnpm test` runs the same
-command as an optional convenience wrapper.
+command as an optional convenience wrapper. CI runs the suite and validates the
+Vim help on Neovim 0.10.4 and the current stable release.
 
 ## Getting help
 
