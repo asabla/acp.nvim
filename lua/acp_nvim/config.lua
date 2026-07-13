@@ -12,8 +12,21 @@ local defaults = {
     max_height = 0.8,
   },
   ui = {
-    backend = "native",
-    telescope = {},
+    context = {
+      width = 0.9,
+      height = 0.85,
+      list_width = 0.35,
+      instruction_height = 0.28,
+    },
+    transcript = {
+      position = "right",
+      width = 0.45,
+      height = 0.8,
+    },
+    sessions = {
+      width = 0.9,
+      height = 0.8,
+    },
   },
   mappings = {
     add_context = false,
@@ -53,10 +66,27 @@ function M.resolve(opts)
     return nil, "input.max_height must be a positive number"
   end
   if type(config.ui) ~= "table" then return nil, "ui must be a table" end
-  if config.ui.backend ~= "native" and config.ui.backend ~= "telescope" then
-    return nil, "ui.backend must be 'native' or 'telescope'"
+  local function positive(path, value)
+    if type(value) ~= "number" or value <= 0 then return nil, path .. " must be a positive number" end
+    return true
   end
-  if type(config.ui.telescope) ~= "table" then return nil, "ui.telescope must be a table" end
+  for _, name in ipairs({ "context", "transcript", "sessions" }) do
+    if type(config.ui[name]) ~= "table" then return nil, ("ui.%s must be a table"):format(name) end
+    local ok, dimension_error = positive(("ui.%s.width"):format(name), config.ui[name].width)
+    if not ok then return nil, dimension_error end
+    ok, dimension_error = positive(("ui.%s.height"):format(name), config.ui[name].height)
+    if not ok then return nil, dimension_error end
+  end
+  for _, dimension in ipairs({ "list_width", "instruction_height" }) do
+    local value = config.ui.context[dimension]
+    if type(value) ~= "number" or value <= 0 or value >= 1 then
+      return nil, ("ui.context.%s must be between 0 and 1"):format(dimension)
+    end
+  end
+  local positions = { float = true, left = true, right = true, top = true, bottom = true }
+  if not positions[config.ui.transcript.position] then
+    return nil, "ui.transcript.position must be 'float', 'left', 'right', 'top', or 'bottom'"
+  end
   if type(config.mappings) ~= "table" then return nil, "mappings must be a table" end
   local known_mappings = { add_context = true, add_context_with_instruction = true, remove_context = true, open_context = true, open_sessions = true }
   for name, lhs in pairs(config.mappings) do

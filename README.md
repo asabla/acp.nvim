@@ -11,11 +11,13 @@ changes a file whose buffer has unsaved edits.
 
 ## Installation
 
-Install the plugin with your normal Neovim package manager. For `lazy.nvim`:
+Install the plugin with your normal Neovim package manager. The presentation
+layer uses [snacks.nvim](https://github.com/folke/snacks.nvim). For `lazy.nvim`:
 
 ```lua
 {
   "asabla/acp.nvim",
+  dependencies = { "folke/snacks.nvim" },
   config = function()
     require("acp_nvim").setup()
   end,
@@ -28,14 +30,9 @@ The selected harness executable must be on `$PATH`:
 - Codex uses the official `codex-acp` adapter executable.
 
 Run `:checkhealth acp_nvim` to verify Neovim and the selected executable.
-Harness processes are not started by `setup()`.
-
-The native views have no dependencies. To use the optional Telescope backend,
-also install
-[nvim-telescope/telescope.nvim](https://github.com/nvim-telescope/telescope.nvim)
-and its required dependencies with your package manager. acp.nvim does not call
-`telescope.setup()` or pin a Telescope version; select a Telescope release
-compatible with your Neovim.
+Harness processes are not started by `setup()`. acp.nvim does not call
+`Snacks.setup()` or change the user's Snacks configuration. The presentation
+layer is tested with Snacks 2.31.0.
 
 ## Configuration
 
@@ -94,8 +91,21 @@ Defaults:
     max_height = 0.8, -- fraction of editor height; values above 1 are rows
   },
   ui = {
-    backend = "native", -- "native" or "telescope"
-    telescope = {},      -- options forwarded to both ACP pickers
+    context = {
+      width = 0.9,
+      height = 0.85,
+      list_width = 0.35,
+      instruction_height = 0.28,
+    },
+    transcript = {
+      position = "right", -- "float", "left", "right", "top", or "bottom"
+      width = 0.45,
+      height = 0.8,
+    },
+    sessions = {
+      width = 0.9,
+      height = 0.8,
+    },
   },
   mappings = {
     add_context = false,
@@ -110,66 +120,12 @@ Defaults:
 Mappings are opt-in and work in normal and visual mode. A normal-mode context
 captures the cursor line; a visual-mode context captures the selected lines.
 
-Context notes and the focused overall-instruction prompt use a multiline
-floating buffer. Its width stays fixed while wrapped text and explicit newlines
-grow the height up to `input.max_height`. Press `<C-s>` or `:write` to submit;
-press `<C-c>` or `q` in normal mode to cancel. The defaults are 80 columns and
-80% of the available editor height. Set `max_height` above `1` to use an exact
-row limit instead of a fraction.
-
-### Telescope views
-
-Enable the optional picker mode with:
-
-```lua
-require("acp_nvim").setup({
-  ui = {
-    backend = "telescope",
-    telescope = {
-      layout_strategy = "horizontal",
-      layout_config = { width = 0.9, height = 0.8 },
-    },
-  },
-})
-```
-
-`ui.telescope` is passed to both custom pickers, so normal Telescope layout,
-sorting, and appearance options apply. Telescope is required only when one of
-these views is opened. `:checkhealth acp_nvim` reports a configured but missing
-installation.
-
-For a vertical layout, use strategy-valid options without a horizontal-only
-`preview_width`:
-
-```lua
-ui = {
-  backend = "telescope",
-  telescope = {
-    layout_strategy = "vertical",
-    layout_config = {
-      width = 0.9,
-      height = 0.9,
-      prompt_position = "top",
-    },
-  },
-}
-```
-
-The context picker previews the overall instruction, local note, location, and
-selected source. Its actions are:
-
-| Mode | Key | Action |
-| --- | --- | --- |
-| Insert/normal | `<Tab>` | Stage or unstage context |
-| Insert | `<C-e>` / `<C-s>` | Edit overall instruction / send staged context |
-| Normal | `x`, `a`, `u` | Toggle, stage all, unstage all |
-| Normal | `d`, `J`, `K` | Remove, move down, move up |
-| Normal | `e`, `s`, `<CR>` | Edit instruction, send, open source |
-
-The session picker previews attached transcripts and refreshes statuses while
-open. `<CR>` opens an attached session or loads a discovered historical one.
-Session transcript buffers remain native so cancellation and permission actions
-keep their normal buffer-local behavior.
+Context notes and focused instruction prompts use a multiline Snacks window.
+Its width stays fixed while wrapped text and explicit newlines grow the height
+up to `input.max_height`. Press `<C-s>` or `:write` to submit; press `<C-c>`
+or `q` in normal mode to cancel. The defaults are 80 columns and 80% of the
+available editor height. Set `max_height` above `1` to use an exact row limit
+instead of a fraction.
 
 ## Workflow
 
@@ -177,9 +133,10 @@ keep their normal buffer-local behavior.
 2. Add another range with `:AcpContextAddInstruction` and enter its local note.
 3. Open `:AcpContext`.
 4. Stage contexts with `x` or stage all with `a`.
-5. Press `e` and write the overall instruction above the preview marker, or
-   press `s` with it blank to enter it in the multiline prompt.
-6. Press `s` or `:write` to enqueue the frozen message.
+5. Press `e` to enter the overall-instruction pane and write the task.
+6. Press `<C-s>` from the instruction pane, or `s` from the context list, to
+   enqueue the frozen message. Sending a blank instruction opens the focused
+   multiline prompt.
 7. Follow the transcript that opens for the target session.
 
 Context annotations use extmarks and follow edits while the buffer remains
@@ -194,14 +151,16 @@ contexts remain.
 | `:[range]AcpContextAddInstruction` | Add lines and prompt for a local note |
 | `:[range]AcpContextRemove` | Remove contexts intersecting these lines |
 | `:AcpContext` | Open the context staging view |
-| `:AcpSessions` | Connect lazily and open the session dashboard |
+| `:AcpSessions` | Connect lazily and open the session picker |
 
-### Context buffer
+### Context workbench
 
-The preview contains every collected context. `[ ]` means the context is
-unstaged and will not be sent; `[x]` means it is staged for the next message.
-The `context preview` marker separates the editable overall instruction above
-from the generated preview below. The buffer also displays this key legend.
+The Snacks workbench has a context list, a source preview, and an editable
+overall-instruction pane. `[ ]` means the context is unstaged and will not be
+sent; `[x]` means it is staged for the next message. Moving through the list
+updates the source preview without putting generated text in the editable
+instruction buffer. The preview uses the source filetype for syntax
+highlighting.
 
 | Key | Action |
 | --- | --- |
@@ -211,7 +170,10 @@ from the generated preview below. The buffer also displays this key legend.
 | `d` | Remove context |
 | `J` / `K` | Move context down / up |
 | `<CR>` | Open its source |
-| `s` or `:write` | Send staged context |
+| `s` | Send staged context |
+
+In the instruction pane, `<C-s>` or `:write` sends and normal-mode `q`
+closes the workbench while retaining the draft.
 
 ### Highlights
 
@@ -222,7 +184,7 @@ generated views use highlight groups linked to standard colorscheme groups:
 `AcpNvimUser`, `AcpNvimAgent`, `AcpNvimStatus`, `AcpNvimActive`, and
 `AcpNvimError`. Override these with `nvim_set_hl()` after setup if desired.
 
-### Session buffers
+### Session transcripts
 
 The transcript emphasizes user and agent messages, the current operation,
 plans, failed tools, permission attention, and the completed tool-call count.
@@ -234,16 +196,17 @@ and `p` to answer a pending permission when
 `permission_presentation = "notify"`. The plugin presents exactly the choices
 supplied by the harness.
 
-The dashboard uses ACP `session/list` only when the harness advertises it and
-loads selected history only when `loadSession` is supported. Unsupported
-history is simply absent. Discovery is scoped to the canonical workspace shown
-in the dashboard header; a loading state is rendered until discovery finishes.
+The Snacks session picker uses ACP `session/list` only when the harness
+advertises it and loads selected history only when `loadSession` is supported.
+Unsupported history is simply absent. Discovery is scoped to the current
+canonical workspace. Selecting an attached session opens its transcript;
+selecting a historical session loads its history first.
 
 ## Sessions and connections
 
 With `session_policy = "reuse"`, messages for the project reuse one session and
 run FIFO. With `"new"`, each message creates an independent session. Connections
-start on the first send or dashboard visit, stop when Neovim exits, and stop
+start on the first send or session-picker visit, stop when Neovim exits, and stop
 after `idle_timeout` when all local sessions are idle.
 
 The harness connection is Neovim-instance scoped, while reusable session

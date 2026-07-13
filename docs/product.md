@@ -66,7 +66,7 @@ and allows its next message to start. The alternative policy creates a fresh
 session per message, allowing independent sessions to run concurrently.
 
 Connections belong to one Neovim instance. They start lazily when the user
-first opens a harness dashboard, explores sessions, attaches, or sends work.
+first opens the session picker, explores sessions, attaches, or sends work.
 Context collection alone does not connect. A connection closes when Neovim
 exits or after every session is idle and no activity occurs for five minutes.
 
@@ -74,11 +74,12 @@ This ownership boundary must be documented and isolated in the implementation.
 A future external daemon may provide cross-instance or exit-surviving sessions,
 but it is not part of the first release.
 
-## Session dashboard and detail
+## Session picker and detail
 
-The top-level dashboard is intentionally small. It lists configured harnesses,
-available sessions, and whether each session is running or idle. Its primary
-actions are attaching to an existing session and creating a new one.
+The top-level picker is intentionally small. It lists the selected harness's
+available sessions and whether each session is running or idle. Its primary
+actions are opening an attached session and loading available history. New
+sessions are created by sending work under the configured session policy.
 
 Session detail presents the interaction stream:
 
@@ -128,7 +129,7 @@ The first release exposes four globally mappable actions:
 - add context immediately;
 - add context with a local instruction;
 - open the current context view;
-- open the harness/session dashboard.
+- open the session picker.
 
 Sending work happens from the context view. Session prompting, transcript
 inspection, cancellation, permissions, and detail inspection are buffer-local
@@ -147,8 +148,7 @@ The intended first-release configuration includes:
 - default session reuse policy;
 - permission presentation policy;
 - keymaps;
-- overview backend: dependency-free native buffers or optional Telescope
-  pickers.
+- Snacks-backed view dimensions and transcript placement.
 
 The plugin owns built-in launch definitions. Custom executable paths and wrapper
 commands are deferred until a demonstrated need exists.

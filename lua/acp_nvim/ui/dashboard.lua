@@ -1,50 +1,129 @@
-local Highlights = require("acp_nvim.highlights")
+local Session = require("acp_nvim.ui.session")
+local SnacksUI = require("acp_nvim.ui.snacks")
+
 local M = {}
 
+local status_highlights = {
+  running = "AcpNvimActive",
+  idle = "AcpNvimStaged",
+  available = "AcpNvimUnstaged",
+  detached = "AcpNvimUnstaged",
+  failed = "AcpNvimError",
+  loading = "AcpNvimActive",
+  empty = "AcpNvimStatus",
+}
+
+local function picker_items(state)
+  local items = {}
+  for _, entry in ipairs(state.dashboard_workspace and state.manager:entries(state.dashboard_workspace) or {}) do
+    items[#items + 1] = {
+      text = table.concat({ entry.status, entry.id, entry.title or "" }, " "),
+      id = entry.id,
+      entry = entry,
+      status = entry.status,
+      title = entry.title or "",
+    }
+  end
+  if #items == 0 then
+    local discovery = state.dashboard_workspace and state.manager.discovery and state.manager.discovery[state.dashboard_workspace] or nil
+    local status, message = "empty", "No sessions reported for this workspace"
+    if not discovery or discovery.status == "loading" then
+      status, message = "loading", "Discovering sessions…"
+    elseif discovery.status == "failed" then
+      status, message = "failed", discovery.error or "Session discovery failed"
+    elseif discovery.status == "unsupported" then
+      message = "Session discovery is not supported by this harness"
+    end
+    items[1] = { text = message, id = message, status = status, title = "", message = message }
+  end
+  return items
+end
+
+local function preview_lines(state, entry)
+  if entry.session then return Session.lines(state, entry.id) end
+  local info = entry.info or {}
+  return {
+    "# ACP session " .. entry.id,
+    "# Status: available",
+    "# Workspace: " .. (info.cwd or state.dashboard_workspace or "unknown"),
+    "",
+    entry.title or info.title or "Historical session",
+    "",
+    "Press <CR> to load its transcript.",
+  }
+end
+
+local function open_entry(state, picker, item)
+  local entry = item and item.entry
+  if not entry then return end
+  picker:close()
+  if entry.session then
+    local _, open_error = Session.open(state, entry.id)
+    if open_error then vim.notify("acp.nvim: " .. open_error, vim.log.levels.ERROR) end
+    return
+  end
+  state.manager:attach(entry.id, state.dashboard_workspace, function(attach_error)
+    vim.schedule(function()
+      if attach_error then
+        vim.notify("acp.nvim: " .. attach_error, vim.log.levels.ERROR)
+      else
+        local _, open_error = Session.open(state, entry.id)
+        if open_error then vim.notify("acp.nvim: " .. open_error, vim.log.levels.ERROR) end
+      end
+    end)
+  end)
+end
+
 function M.render(state)
-  local buf = state.dashboard_buf
-  if not buf or not vim.api.nvim_buf_is_valid(buf) then return end
-  local workspace = state.dashboard_workspace
-  local lines = { ("# ACP sessions — %s"):format(state.config.harness), ("# Workspace: %s"):format(workspace or "unknown"), "" }
-  state.dashboard_lines = {}
-  local discovery = workspace and state.manager.discovery[workspace] or nil
-  if discovery and discovery.status == "loading" then lines[#lines + 1] = "loading      Discovering sessions…" end
-  for _, entry in ipairs(workspace and state.manager:entries(workspace) or {}) do
-    lines[#lines + 1] = ("%-12s %s  %s"):format(entry.status, entry.id, entry.title or "")
-    state.dashboard_lines[#lines] = entry.id
-  end
-  if discovery and discovery.status == "failed" then lines[#lines + 1] = "failed       " .. discovery.error
-  elseif discovery and discovery.status == "unsupported" and #state.manager:entries(workspace) == 0 then lines[#lines + 1] = "(session discovery unsupported)"
-  elseif discovery and discovery.status == "ready" and #state.manager:entries(workspace) == 0 then lines[#lines + 1] = "(no sessions reported for this workspace)" end
-  vim.bo[buf].modifiable = true; vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines); vim.bo[buf].modifiable = false
-  Highlights.setup(); Highlights.clear(buf); Highlights.line(buf, 1, "AcpNvimTitle")
-  for index, line in ipairs(lines) do
-    if line:match("^running") then Highlights.line(buf, index, "AcpNvimActive")
-    elseif line:match("^idle") then Highlights.line(buf, index, "AcpNvimStaged")
-    elseif line:match("^available") or line:match("^detached") then Highlights.line(buf, index, "AcpNvimUnstaged")
-    elseif line:match("^failed") then Highlights.line(buf, index, "AcpNvimError") end
-  end
+  local picker = state.session_picker
+  if not picker or picker.closed then return end
+  picker.opts.items = picker_items(state)
+  picker:find({ refresh = true })
 end
 
 function M.open(state, workspace)
+  local snacks, dependency_error = SnacksUI.get()
+  if not snacks then return nil, dependency_error end
   state.dashboard_workspace = workspace
-  local buf = state.dashboard_buf
-  if not buf or not vim.api.nvim_buf_is_valid(buf) then
-    local existing = vim.fn.bufnr("acp://sessions")
-    if existing >= 0 then pcall(vim.api.nvim_buf_delete, existing, { force = true }) end
-    buf = vim.api.nvim_create_buf(false, true); state.dashboard_buf = buf
-    vim.api.nvim_buf_set_name(buf, "acp://sessions"); vim.bo[buf].bufhidden = "hide"; vim.bo[buf].filetype = "acp-sessions"
-    vim.keymap.set("n", "<CR>", function()
-      local id = state.dashboard_lines[vim.api.nvim_win_get_cursor(0)[1]]
-      if id and state.manager.sessions[id] then require("acp_nvim.ui.session").open(state, id)
-      elseif id then state.manager:attach(id, state.dashboard_workspace, function(err)
-        vim.schedule(function() if err then vim.notify(err, vim.log.levels.ERROR) else require("acp_nvim.ui.session").open(state, id) end end)
-      end) end
-    end, { buffer = buf, desc = "Open ACP session" })
+  if state.session_picker and not state.session_picker.closed then
+    state.session_picker:close()
   end
-  vim.api.nvim_set_current_buf(buf); M.render(state)
-  state.manager:discover(workspace, function(err) if err then vim.notify(err, vim.log.levels.ERROR) else vim.schedule(function() M.render(state) end) end end)
-  return buf
+  local ui = state.config.ui.sessions
+  local picker
+  picker = snacks.picker.pick({
+    title = ("ACP sessions — %s"):format(state.config.harness),
+    items = picker_items(state),
+    show_empty = true,
+    format = function(item)
+      return {
+        { ("%-12s"):format(item.status), status_highlights[item.status] or "AcpNvimStatus" },
+        { item.id, "AcpNvimTitle" },
+        { item.title ~= "" and ("  " .. item.title) or "", "Comment" },
+      }
+    end,
+    preview = function(ctx)
+      ctx.preview:set_title("Transcript")
+      ctx.preview:set_lines(ctx.item.entry and preview_lines(state, ctx.item.entry) or { "# ACP sessions", "", ctx.item.message })
+      vim.bo[ctx.buf].filetype = "acp-session"
+    end,
+    confirm = function(selected_picker, item) open_entry(state, selected_picker, item) end,
+    layout = {
+      preset = "default",
+      layout = { width = ui.width, height = ui.height },
+    },
+    on_close = function()
+      if state.session_picker == picker then state.session_picker = nil end
+    end,
+  })
+  state.session_picker = picker
+  state.manager:discover(workspace, function(discovery_error)
+    if discovery_error then
+      vim.notify("acp.nvim: " .. discovery_error, vim.log.levels.ERROR)
+    else
+      vim.schedule(function() M.render(state) end)
+    end
+  end)
+  return picker
 end
 
 return M

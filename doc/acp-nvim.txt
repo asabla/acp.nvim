@@ -40,15 +40,15 @@ Available mapping fields are add_context, add_context_with_instruction,
 remove_context, open_context, and open_sessions. Each is false by default or
 accepts a mapping string. See README.md for the complete defaults.
 
-Context and overall-instruction prompts use a multiline floating buffer. The
+Context and overall-instruction prompts use a multiline Snacks window. The
 default input.width is 80 columns and input.max_height is 0.8, meaning 80% of
 the available editor height. A max_height above 1 is interpreted as rows.
 <C-s> or :write submits; <C-c> or normal-mode q cancels.
 
-Views use ui.backend="native" by default. Set ui.backend="telescope" to use
-optional Telescope pickers for context and session overviews. Telescope is
-loaded only when a view opens and must be installed separately. ui.telescope
-is forwarded as picker options. acp.nvim does not configure Telescope itself.
+The presentation layer requires folke/snacks.nvim. acp.nvim does not call
+Snacks.setup() or change the user's Snacks configuration. ui.context controls
+the context workbench dimensions, ui.transcript controls its position and
+dimensions, and ui.sessions controls the session picker dimensions.
 
 ===============================================================================
 3. COMMANDS                                              *acp-nvim-commands*
@@ -57,7 +57,7 @@ is forwarded as picker options. acp.nvim does not configure Telescope itself.
 :[range]AcpContextAddInstruction  Add context with a local instruction.
 :[range]AcpContextRemove          Remove intersecting context.
 :AcpContext                       Open the staging and instruction view.
-:AcpSessions                      Lazily connect and open session discovery.
+:AcpSessions                      Lazily connect and open the session picker.
 
 ===============================================================================
 4. CONTEXT VIEW                                          *acp-nvim-context*
@@ -66,21 +66,16 @@ x       Toggle staging for the context under the cursor.
 a/u     Stage all or unstage all.
 d       Remove the context under the cursor.
 J/K     Move the context down or up.
+e       Focus the overall-instruction pane.
 <CR>    Open the source range.
-s       Send; equivalent to writing the acp://context buffer.
+s       Send the staged context.
 
-In Telescope context mode, <Tab> toggles staging in insert or normal mode.
-Insert-mode <C-e>/<C-s> edit the overall instruction or send. Normal-mode
-x/a/u toggle, stage all, or unstage all; d removes; J/K reorder; e edits; s
-sends; and <CR> opens the source.
-
-Write the overall instruction above the preview marker. Sending freezes staged
-source and diagnostics. Context is removed only after enqueue succeeds. [ ] is
-unstaged and [x] is staged; the preview contains both states. The buffer shows
-its local key legend above the editable instruction. Sending with a blank
-overall instruction opens the multiline input buffer instead of failing. Its
-width remains fixed and its height grows with wrapped or explicit lines up to
-the configured maximum.
+The context workbench contains separate context-list, source-preview, and
+overall-instruction panes. Sending freezes staged source and diagnostics.
+Context is removed only after enqueue succeeds. [ ] is unstaged and [x] is
+staged. Press e from the list to focus the instruction pane. <C-s> or :write
+from that pane sends; normal-mode q closes while retaining the draft. Sending
+with a blank instruction opens the focused multiline input instead of failing.
 
 Views link AcpNvimTitle, AcpNvimHelp, AcpNvimMarker, AcpNvimSource,
 AcpNvimStaged, AcpNvimUnstaged, AcpNvimCode, AcpNvimUser, AcpNvimAgent,
@@ -104,9 +99,8 @@ count, permissions, and harness-provided diffs. Press c to cancel an active
 prompt, q to cancel the next queued message, and p to answer a pending
 notification-mode permission.
 
-The Telescope session picker previews attached transcripts, refreshes live
-status, and uses <CR> to open or load a session. Session detail remains a native
-buffer with the actions above.
+The Snacks session picker previews attached transcripts, refreshes live status,
+and uses <CR> to open or load a session.
 
 Session discovery and loading are capability-gated. No provider-specific
 history fallback is used.

@@ -17,6 +17,81 @@ local function wait_for(predicate, message)
   truthy(vim.wait(3000, predicate, 10), message or "timed out")
 end
 
+local function fake_snacks()
+  local function dimension(value, total)
+    value = type(value) == "function" and value() or value
+    if value and value > 0 and value < 1 then return math.max(1, math.floor(total * value)) end
+    return math.max(1, math.floor(value or total))
+  end
+  local function new_window(opts)
+    local view = { opts = opts, buf = opts.buf, closed = false }
+    function view:show()
+      if self.win and vim.api.nvim_win_is_valid(self.win) then return self end
+      self.buf = self.buf or vim.api.nvim_create_buf(false, true)
+      local width = math.min(dimension(self.opts.width, vim.o.columns - 4), math.max(1, vim.o.columns - 4))
+      local height = math.min(dimension(self.opts.height, vim.o.lines - 4), math.max(1, vim.o.lines - 4))
+      self.win = vim.api.nvim_open_win(self.buf, self.opts.enter == true, {
+        relative = "editor",
+        row = math.max(0, math.floor((vim.o.lines - height - 2) / 2)),
+        col = math.max(0, math.floor((vim.o.columns - width) / 2)),
+        width = width,
+        height = height,
+        style = "minimal",
+        border = self.opts.border or "none",
+      })
+      if self.opts.on_win then self.opts.on_win(self) end
+      return self
+    end
+    function view:update()
+      if not self.win or not vim.api.nvim_win_is_valid(self.win) then return end
+      local config = vim.api.nvim_win_get_config(self.win)
+      config.width = math.min(dimension(self.opts.width, vim.o.columns - 4), math.max(1, vim.o.columns - 4))
+      config.height = math.min(dimension(self.opts.height, vim.o.lines - 4), math.max(1, vim.o.lines - 4))
+      vim.api.nvim_win_set_config(self.win, config)
+    end
+    function view:focus() if self.win and vim.api.nvim_win_is_valid(self.win) then vim.api.nvim_set_current_win(self.win) end end
+    function view:valid() return self.win and vim.api.nvim_win_is_valid(self.win) end
+    function view:close()
+      if self.closed then return end
+      self.closed = true
+      if self.win and vim.api.nvim_win_is_valid(self.win) then vim.api.nvim_win_close(self.win, true) end
+      if self.opts.on_close then self.opts.on_close(self) end
+    end
+    if opts.show ~= false then view:show() end
+    return view
+  end
+  local win = setmetatable({}, { __call = function(_, opts) return new_window(opts) end })
+  local layout = {}
+  function layout.new(opts)
+    local value = { opts = opts, wins = opts.wins, closed = false }
+    function value:show() for _, view in pairs(self.wins) do view:show() end; return self end
+    function value:close()
+      if self.closed then return end
+      self.closed = true
+      for _, view in pairs(self.wins) do view:close() end
+      if self.opts.on_close then self.opts.on_close(self) end
+    end
+    function value:valid() return not self.closed end
+    value:show()
+    return value
+  end
+  local picker = {}
+  function picker.pick(opts)
+    local value = { opts = opts, closed = false, finds = 0 }
+    function value:find() self.finds = self.finds + 1 end
+    function value:close()
+      if self.closed then return end
+      self.closed = true
+      if self.opts.on_close then self.opts.on_close(self) end
+    end
+    return value
+  end
+  return { win = win, layout = layout, picker = picker }
+end
+
+local snacks_fixture = fake_snacks()
+package.loaded["snacks"] = snacks_fixture
+
 local function test(name, callback)
   count = count + 1
   local ok, err = xpcall(callback, debug.traceback)
@@ -29,15 +104,21 @@ test("configuration validates the first-release surface", function()
   local config = assert(Config.resolve({ harness = "codex", model = "gpt-test", session_policy = "new" }))
   equal(config.harness, "codex"); equal(config.model, "gpt-test"); equal(config.session_policy, "new")
   equal(config.input, { width = 80, max_height = 0.8 })
-  equal(config.ui, { backend = "native", telescope = {} })
+  equal(config.ui, {
+    context = { width = 0.9, height = 0.85, list_width = 0.35, instruction_height = 0.28 },
+    transcript = { position = "right", width = 0.45, height = 0.8 },
+    sessions = { width = 0.9, height = 0.8 },
+  })
   local invalid, err = Config.resolve({ harness = "missing" })
   equal(invalid, nil); truthy(err:find("unknown harness", 1, true))
   invalid, err = Config.resolve({ permission_presentation = "hidden" })
   equal(invalid, nil); truthy(err:find("permission_presentation", 1, true))
   invalid, err = Config.resolve({ input = { width = 0 } })
   equal(invalid, nil); truthy(err:find("input.width", 1, true))
-  invalid, err = Config.resolve({ ui = { backend = "unknown" } })
-  equal(invalid, nil); truthy(err:find("ui.backend", 1, true))
+  invalid, err = Config.resolve({ ui = { context = { list_width = 1 } } })
+  equal(invalid, nil); truthy(err:find("ui.context.list_width", 1, true))
+  invalid, err = Config.resolve({ ui = { transcript = { position = "middle" } } })
+  equal(invalid, nil); truthy(err:find("ui.transcript.position", 1, true))
 end)
 
 test("harness identifiers resolve to installed ACP executables", function()
@@ -201,19 +282,47 @@ test("structured harness diffs are retained and rendered", function()
   vim.api.nvim_buf_delete(buf, { force = true })
 end)
 
-test("session dashboard highlights titles and statuses", function()
-  local buf = vim.api.nvim_create_buf(false, true)
+test("session picker formats titles and statuses", function()
+  local Transcript = require("acp_nvim.sessions.transcript")
+  local sessions = {}
   local entries = {
     { id = "running-session", status = "running" }, { id = "idle-session", status = "idle" },
-    { id = "available-session", status = "available", title = "History" },
+    { id = "available-session", status = "available", title = "History", info = { cwd = "/tmp/project" } },
   }
   local state = {
-    dashboard_buf = buf, dashboard_workspace = "/tmp/project", config = { harness = "opencode" },
-    manager = { discovery = { ["/tmp/project"] = { status = "ready" } }, entries = function() return entries end },
+    config = assert(require("acp_nvim.config").resolve({})),
+    session_bufs = {}, session_views = {}, permissions = {}, present_permission = function() end,
+    manager = {
+      sessions = sessions,
+      discovery = { ["/tmp/project"] = { status = "ready" } },
+      entries = function() return entries end,
+      discover = function(_, _, callback) callback(nil, entries) end,
+      attach = function(_, id, workspace, callback)
+        sessions[id] = { id = id, cwd = workspace, status = "idle", queue = {}, transcript = Transcript.new() }
+        sessions[id].transcript:update({ sessionUpdate = "agent_message_chunk", content = { text = "Restored" } })
+        callback(nil, sessions[id])
+      end,
+      cancel = function() return true end,
+      cancel_queued = function() return true end,
+    },
   }
-  require("acp_nvim.ui.dashboard").render(state)
-  truthy(#vim.api.nvim_buf_get_extmarks(buf, require("acp_nvim.highlights").namespace, 0, -1, { details = true }) >= 4)
-  vim.api.nvim_buf_delete(buf, { force = true })
+  local picker = assert(require("acp_nvim.ui.dashboard").open(state, "/tmp/project"))
+  equal(#picker.opts.items, 3)
+  local running = picker.opts.format(picker.opts.items[1])
+  equal(running[1][2], "AcpNvimActive")
+  local available = picker.opts.format(picker.opts.items[3])
+  equal(available[1][2], "AcpNvimUnstaged"); equal(available[3][1], "  History")
+  local preview = { lines = nil }
+  function preview:set_title() end
+  function preview:set_lines(lines) self.lines = lines end
+  local preview_buf = vim.api.nvim_create_buf(false, true)
+  picker.opts.preview({ preview = preview, item = picker.opts.items[3], buf = preview_buf })
+  truthy(table.concat(preview.lines, "\n"):find("History", 1, true))
+  picker.opts.confirm(picker, picker.opts.items[3])
+  wait_for(function() return state.session_views["available-session"] ~= nil end, "historical session did not open")
+  truthy(table.concat(vim.api.nvim_buf_get_lines(state.session_bufs["available-session"], 0, -1, false), "\n"):find("Restored", 1, true))
+  state.session_views["available-session"]:close()
+  vim.api.nvim_buf_delete(preview_buf, { force = true })
 end)
 
 test("multiline input keeps its width and grows only to its maximum height", function()
@@ -243,14 +352,15 @@ test("multiline input keeps its width and grows only to its maximum height", fun
   equal(cancellations, 1); equal(vim.api.nvim_win_is_valid(cancelled.win), false)
 end)
 
-test("telescope backend fails clearly when the optional dependency is absent", function()
-  local config = assert(require("acp_nvim.config").resolve({ ui = { backend = "telescope" } }))
-  local state = { config = config, store = require("acp_nvim.context.store").new() }
-  local picker, err = require("acp_nvim.ui.telescope").open_context(state)
-  equal(picker, nil); truthy(err:find("require nvim%-telescope/telescope.nvim"))
+test("Snacks dependency failures are actionable", function()
+  package.loaded["snacks"] = nil
+  local snacks, err = require("acp_nvim.ui.snacks").get()
+  package.loaded["snacks"] = snacks_fixture
+  equal(snacks, nil); truthy(err:find("folke/snacks.nvim", 1, true))
 end)
 
-test("health reports a configured but unavailable telescope backend", function()
+test("health reports a missing Snacks presentation dependency", function()
+  package.loaded["snacks"] = nil
   local app = require("acp_nvim")
   local original_state, original_health = app._state, vim.health
   local messages = { ok = {}, error = {} }
@@ -260,102 +370,13 @@ test("health reports a configured but unavailable telescope backend", function()
     ok = function(message) messages.ok[#messages.ok + 1] = message end,
     error = function(message) messages.error[#messages.error + 1] = message end,
   }
-  app._state = { config = assert(require("acp_nvim.config").resolve({ ui = { backend = "telescope" } })) }
+  app._state = { config = assert(require("acp_nvim.config").resolve({})) }
   require("acp_nvim.health").check()
   app._state, vim.health = original_state, original_health
+  package.loaded["snacks"] = snacks_fixture
   local reported = false
-  for _, message in ipairs(messages.error) do if message:find("telescope.nvim is unavailable", 1, true) then reported = true end end
-  truthy(reported, "health omitted the missing Telescope backend")
-end)
-
-test("telescope context and session pickers project state and invoke actions", function()
-  local module_names = {
-    "telescope.pickers", "telescope.finders", "telescope.previewers", "telescope.actions",
-    "telescope.actions.state", "telescope.config",
-  }
-  local saved = {}; for _, name in ipairs(module_names) do saved[name] = package.loaded[name] end
-  local selected, select_handler, closed = nil, nil, {}
-  local created = {}
-  local actions = {
-    close = function(prompt) closed[#closed + 1] = prompt; if vim.api.nvim_buf_is_valid(prompt) then vim.api.nvim_buf_delete(prompt, { force = true }) end end,
-    select_default = { replace = function(_, callback) select_handler = callback end },
-  }
-  package.loaded["telescope.actions"] = actions
-  package.loaded["telescope.actions.state"] = { get_selected_entry = function() return selected end }
-  package.loaded["telescope.finders"] = { new_table = function(opts) return opts end }
-  package.loaded["telescope.previewers"] = { new_buffer_previewer = function(opts) return opts end }
-  package.loaded["telescope.config"] = { values = { generic_sorter = function() return {} end } }
-  package.loaded["telescope.pickers"] = { new = function(opts, spec)
-    local picker = { opts = opts, spec = spec, maps = {}, refreshes = 0 }
-    function picker:find()
-      self.prompt = vim.api.nvim_create_buf(false, true)
-      local function map(mode, lhs, callback) self.maps[mode .. ":" .. lhs] = callback end
-      assert(self.spec.attach_mappings(self.prompt, map))
-    end
-    function picker:refresh(finder) self.spec.finder = finder; self.refreshes = self.refreshes + 1 end
-    created[#created + 1] = picker; return picker
-  end }
-
-  local ok, failure = xpcall(function()
-    local config = assert(require("acp_nvim.config").resolve({ ui = { backend = "telescope", telescope = { layout_strategy = "vertical" } } }))
-    local Store = require("acp_nvim.context.store")
-    local source = vim.api.nvim_create_buf(true, false)
-    local path = vim.fn.tempname() .. ".lua"
-    vim.api.nvim_buf_set_name(source, path); vim.api.nvim_buf_set_lines(source, 0, -1, false, { "local one = 1", "return one" })
-    local store = Store.new(); local context = assert(store:add(source, 1, 2, "keep the return"))
-    local sends = 0
-    local state = {
-      config = config, store = store, instruction = "Refactor", session_bufs = {}, permissions = {},
-      send = function() sends = sends + 1 end,
-      present_permission = function() end,
-    }
-    local Backend = require("acp_nvim.ui.backend")
-    local context_picker = assert(Backend.open_context(state))
-    equal(context_picker.opts.layout_strategy, "vertical")
-    equal(context_picker.opts.layout_config.preview_width, nil)
-    equal(context_picker.opts.layout_config.horizontal.preview_width, 0.6)
-    selected = context_picker.spec.finder.entry_maker(context)
-    context_picker.maps["n:x"](); equal(context.staged, true); truthy(context_picker.refreshes > 0)
-    local preview_buf = vim.api.nvim_create_buf(false, true)
-    context_picker.spec.previewer.define_preview({ state = { bufnr = preview_buf } }, selected)
-    local preview = table.concat(vim.api.nvim_buf_get_lines(preview_buf, 0, -1, false), "\n")
-    truthy(preview:find("Refactor", 1, true)); truthy(preview:find("keep the return", 1, true)); truthy(preview:find("local one", 1, true))
-    context_picker.maps["n:s"](); equal(sends, 1); equal(#closed, 1)
-    vim.api.nvim_buf_delete(preview_buf, { force = true }); vim.api.nvim_buf_delete(source, { force = true })
-
-    local Transcript = require("acp_nvim.sessions.transcript")
-    local transcript = Transcript.new(); transcript:update({ sessionUpdate = "agent_message_chunk", content = { text = "working" } })
-    local sessions = { live = { id = "live", cwd = "/tmp/project", status = "idle", connection_state = "attached", queue = {}, transcript = transcript } }
-    local manager = { sessions = sessions, discovery = {} }
-    function manager:entries() return {
-      { id = "live", status = "idle", session = sessions.live },
-      { id = "history", status = "available", title = "Earlier", info = { cwd = "/tmp/project" } },
-    } end
-    function manager:discover(_, callback) callback(nil, {}) end
-    function manager:attach(id, workspace, callback)
-      sessions[id] = { id = id, cwd = workspace, status = "idle", connection_state = "attached", queue = {}, transcript = Transcript.new() }
-      callback(nil, sessions[id])
-    end
-    function manager:cancel() return true end
-    function manager:cancel_queued() return true end
-    state.manager = manager
-    local session_picker = assert(Backend.open_sessions(state, "/tmp/project"))
-    equal(state.dashboard_workspace, "/tmp/project")
-    equal(session_picker.opts.layout_config.preview_width, nil)
-    local entries = session_picker.spec.finder.results
-    selected = session_picker.spec.finder.entry_maker(entries[1])
-    preview_buf = vim.api.nvim_create_buf(false, true)
-    session_picker.spec.previewer.define_preview({ state = { bufnr = preview_buf } }, selected)
-    preview = table.concat(vim.api.nvim_buf_get_lines(preview_buf, 0, -1, false), "\n")
-    truthy(preview:find("working", 1, true), "session preview omitted transcript text")
-    wait_for(function() return session_picker.refreshes > 0 end, "session picker did not refresh after discovery")
-    selected = session_picker.spec.finder.entry_maker(entries[2]); select_handler()
-    wait_for(function() return vim.api.nvim_buf_get_name(0) == "acp://session/history" end, "historical session was not attached")
-    truthy(sessions.history); vim.api.nvim_buf_delete(preview_buf, { force = true })
-    vim.api.nvim_buf_delete(vim.api.nvim_get_current_buf(), { force = true })
-  end, debug.traceback)
-  for _, name in ipairs(module_names) do package.loaded[name] = saved[name] end
-  if not ok then error(failure) end
+  for _, message in ipairs(messages.error) do if message:find("folke/snacks.nvim", 1, true) then reported = true end end
+  truthy(reported, "health omitted the missing Snacks dependency")
 end)
 
 test("workspace resolution canonicalizes paths and rejects mixed projects", function()
@@ -623,11 +644,12 @@ test("e2e: collect two ranges, stage, send, and open transcript", function()
   state.manager = fake_manager
 
   local context_buf = app.open_context()
-  local context_ui = require("acp_nvim.ui.context")
   local initial_view = table.concat(vim.api.nvim_buf_get_lines(context_buf, 0, -1, false), "\n")
-  truthy(initial_view:find("x stage/unstage", 1, true)); truthy(initial_view:find("[ ] unstaged and retained", 1, true))
-  truthy(initial_view:find("Overall instruction:", 1, true)); truthy(type(vim.fn.maparg("e", "n", false, true).callback) == "function")
-  truthy(initial_view:find("--- context preview ---", 1, true)); truthy(not initial_view:find("staged context preview", 1, true))
+  truthy(initial_view:find("x toggle", 1, true)); truthy(initial_view:find("[ ]", 1, true))
+  truthy(type(vim.fn.maparg("e", "n", false, true).callback) == "function")
+  local preview = table.concat(vim.api.nvim_buf_get_lines(state.context_preview_buf, 0, -1, false), "\n")
+  truthy(preview:find("local one", 1, true))
+  equal(vim.api.nvim_buf_get_lines(state.context_instruction_buf, 0, -1, false), { "" })
   vim.fn.maparg("a", "n", false, true).callback()
   for _, item in ipairs(state.store:list()) do truthy(item.staged, "stage-all left a context unstaged") end
   local staged_view = table.concat(vim.api.nvim_buf_get_lines(context_buf, 0, -1, false), "\n")
@@ -638,10 +660,10 @@ test("e2e: collect two ranges, stage, send, and open transcript", function()
   local source_mark = vim.api.nvim_buf_get_extmark_by_id(source_buf, require("acp_nvim.context.store").namespace, source_item.extmark, { details = true })
   equal(source_mark[3].hl_group, nil)
   truthy(source_mark[3].virt_text[1][1]:find("ACP staged", 1, true))
-  local original_overall_input = Input.open
-  Input.open = function(opts, callback) equal(opts.prompt, "Overall instruction"); callback("Refactor both values") end
-  vim.fn.maparg("s", "n", false, true).callback()
-  Input.open = original_overall_input
+  vim.api.nvim_set_current_win(state.context_windows.instruction.win)
+  vim.api.nvim_buf_set_lines(state.context_instruction_buf, 0, -1, false, { "Refactor both values" })
+  vim.api.nvim_exec_autocmds("TextChanged", { buffer = state.context_instruction_buf })
+  vim.fn.maparg("<C-s>", "n", false, true).callback()
   wait_for(function() return #state.store:list() == 0 end, "staged contexts were not consumed")
   truthy(fake_manager.message.prompt:find("Refactor both values", 1, true))
   truthy(fake_manager.message.prompt:find("keep this return shape", 1, true))
@@ -680,18 +702,22 @@ test("e2e: sending context uses its workspace instead of setup cwd", function()
   vim.fn.delete(setup_root, "rf"); vim.fn.delete(context_root, "rf")
 end)
 
-test("context actions resolve from source preview lines", function()
+test("context list actions update the separate source preview", function()
   local app = require("acp_nvim")
   app.setup({ idle_timeout = 0 })
   local buf = vim.api.nvim_create_buf(true, false)
   vim.api.nvim_buf_set_name(buf, vim.fn.tempname() .. ".lua")
   vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "one", "two" })
   vim.api.nvim_set_current_buf(buf); app.add_context(buf, 1, 2)
-  local context_buf = app.open_context(); local preview_line
-  for line, id in pairs(app._state.context_line_ids) do if id == 1 and not app._state.context_header_lines[line] then preview_line = line; break end end
-  truthy(preview_line, "source preview line was not associated with its context")
-  vim.api.nvim_win_set_cursor(0, { preview_line, 0 }); vim.fn.maparg("x", "n", false, true).callback()
+  local context_buf = app.open_context(); local context_line
+  for line, id in pairs(app._state.context_line_ids) do if id == 1 then context_line = line; break end end
+  truthy(context_line, "context list row was not associated with its context")
+  local preview = table.concat(vim.api.nvim_buf_get_lines(app._state.context_preview_buf, 0, -1, false), "\n")
+  truthy(preview:find("one\ntwo", 1, true), "source preview omitted selected context")
+  equal(vim.bo[app._state.context_preview_buf].filetype, "lua")
+  vim.api.nvim_win_set_cursor(0, { context_line, 0 }); vim.fn.maparg("x", "n", false, true).callback()
   equal(app._state.store:get(1).staged, true)
+  app._state.context_layout:close()
   vim.api.nvim_buf_delete(context_buf, { force = true }); vim.api.nvim_buf_delete(buf, { force = true }); app._reset()
 end)
 
@@ -712,8 +738,11 @@ end)
 
 test("setup reload handles an existing named context buffer and replaces mappings", function()
   local app = require("acp_nvim")
+  local legacy = vim.api.nvim_create_buf(false, true)
+  vim.api.nvim_buf_set_name(legacy, "acp://context")
   app.setup({ idle_timeout = 0, mappings = { open_context = "<leader>ao" } })
   local old = app.open_context()
+  equal(vim.api.nvim_buf_is_valid(legacy), false)
   app.setup({ idle_timeout = 0, mappings = { open_context = false } })
   local current = app.open_context()
   truthy(vim.api.nvim_buf_is_valid(current)); truthy(current ~= old)

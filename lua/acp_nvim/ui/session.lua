@@ -1,4 +1,5 @@
 local Highlights = require("acp_nvim.highlights")
+local SnacksUI = require("acp_nvim.ui.snacks")
 local M = {}
 
 function M.lines(state, session_id)
@@ -62,6 +63,15 @@ end
 function M.open(state, session_id)
   local session = state.manager.sessions[session_id]
   if not session then return nil, "unknown session" end
+  local snacks, dependency_error = SnacksUI.get()
+  if not snacks then return nil, dependency_error end
+  state.session_views = state.session_views or {}
+  local existing_view = state.session_views[session_id]
+  if existing_view and not existing_view.closed then
+    existing_view:focus()
+    M.render(state, session_id)
+    return state.session_bufs[session_id]
+  end
   local buf = state.session_bufs[session_id]
   if not buf or not vim.api.nvim_buf_is_valid(buf) then
     local existing = vim.fn.bufnr("acp://session/" .. session_id)
@@ -73,7 +83,29 @@ function M.open(state, session_id)
     vim.keymap.set("n", "q", function() local ok, err = state.manager:cancel_queued(session_id); if not ok then vim.notify(err, vim.log.levels.WARN) end end, { buffer = buf, desc = "Cancel next queued message" })
     vim.keymap.set("n", "p", function() state.present_permission(session_id) end, { buffer = buf, desc = "Answer pending permission" })
   end
-  vim.api.nvim_set_current_buf(buf); M.render(state, session_id); return buf
+  M.render(state, session_id)
+  local ui = state.config.ui.transcript
+  local view
+  view = snacks.win({
+    buf = buf,
+    enter = true,
+    position = ui.position,
+    width = ui.width,
+    height = ui.height,
+    border = ui.position == "float" and "rounded" or "none",
+    title = (" ACP session %s "):format(session_id),
+    title_pos = "center",
+    footer = " c cancel · q cancel queued · p permission ",
+    footer_pos = "center",
+    fixbuf = true,
+    minimal = true,
+    wo = { wrap = true, linebreak = true, breakindent = true },
+    on_close = function()
+      if state.session_views[session_id] == view then state.session_views[session_id] = nil end
+    end,
+  })
+  state.session_views[session_id] = view
+  return buf
 end
 
 return M

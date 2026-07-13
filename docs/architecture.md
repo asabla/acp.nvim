@@ -72,19 +72,16 @@ sessions/transcript
   normalized messages, current activity, plans, tool count, diffs, failures
 
 ui/context
-  status/commit-style context buffer
+  Snacks workbench with context list, source preview, and instruction buffers
 
 ui/dashboard
-  harness and available-session list
+  Snacks picker over attached and available sessions
 
 ui/session
-  concise transcript and queue detail
+  concise transcript and queue detail hosted by Snacks.win
 
-ui/backend
-  native or optional Telescope overview routing
-
-ui/telescope
-  lazy custom pickers over normalized context and session state
+ui/snacks
+  required Snacks presentation dependency boundary
 
 buffers/reconcile
   disk-authoritative refresh and explicit handling of unsaved buffers
