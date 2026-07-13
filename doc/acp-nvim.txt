@@ -45,10 +45,11 @@ default input.width is 80 columns and input.max_height is 0.8, meaning 80% of
 the available editor height. A max_height above 1 is interpreted as rows.
 <C-s> or :write submits; <C-c> or normal-mode q cancels.
 
-The presentation layer requires folke/snacks.nvim. acp.nvim does not call
-Snacks.setup() or change the user's Snacks configuration. ui.context controls
-the context workbench dimensions, ui.transcript controls its position and
-dimensions, and ui.sessions controls the session picker dimensions.
+The presentation layer requires folke/snacks.nvim with its picker enabled.
+acp.nvim does not call Snacks.setup() or change the user's Snacks
+configuration. ui.context controls the context workbench dimensions,
+ui.transcript controls its position and dimensions, and ui.sessions controls
+the session picker dimensions.
 
 ===============================================================================
 3. COMMANDS                                              *acp-nvim-commands*
@@ -93,7 +94,8 @@ five idle minutes by default or when Neovim exits.
 One harness connection may contain sessions for several workspaces. Reuse is
 keyed by canonical workspace, resolved when context is frozen. Dashboard
 discovery is harness-wide. It shows each reported workspace and loads a
-historical session with that workspace rather than the current editor directory.
+historical session with that workspace rather than the current editor
+directory.
 
 Session transcripts show messages, plans, current activity, failures, tool
 count, permissions, and harness-provided diffs. Press c to cancel an active
@@ -105,6 +107,10 @@ and uses <CR> to open or load a session.
 
 Session discovery and loading are capability-gated. No provider-specific
 history fallback is used.
+
+A harness may list a session whose recorded workspace no longer exists. The
+picker still shows it, but session loading may fail until that directory is
+restored.
 
 The connection process has one launch directory, but every workspace-sensitive
 ACP request carries the canonical project directory. session/list is
@@ -127,6 +133,3 @@ custom executable paths, inferred Git diffs, review decisions, and rollback are
 not included. See README.md for security notes and all current limitations.
 
 vim:tw=78:ts=8:noet:ft=help:norl:
-x       Toggle staging for the context under the cursor.
-e       Edit the overall instruction.
-x       Toggle staging for the context under the cursor.

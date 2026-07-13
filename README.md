@@ -5,9 +5,17 @@
 stage the ranges relevant to your next instruction, send an immutable message,
 and follow the harness session in a concise transcript.
 
-The first release supports OpenCode and Codex. It requires Neovim 0.10 or newer.
-Git is optional and is used only to attempt a three-way merge when a harness
-changes a file whose buffer has unsaved edits.
+> [!NOTE]
+> acp.nvim is pre-release software. The documented workflow is implemented and
+> tested, but the public API may still change before the first stable release.
+
+## Requirements
+
+- Neovim 0.10 or newer.
+- [snacks.nvim](https://github.com/folke/snacks.nvim) with its picker enabled.
+- OpenCode or the Codex ACP adapter available on `$PATH`.
+- Git is optional. It is used only to attempt a three-way merge when a harness
+  changes a file whose buffer has unsaved edits.
 
 ## Installation
 
@@ -17,7 +25,12 @@ layer uses [snacks.nvim](https://github.com/folke/snacks.nvim). For `lazy.nvim`:
 ```lua
 {
   "asabla/acp.nvim",
-  dependencies = { "folke/snacks.nvim" },
+  dependencies = {
+    {
+      "folke/snacks.nvim",
+      opts = { picker = { enabled = true } },
+    },
+  },
   config = function()
     require("acp_nvim").setup()
   end,
@@ -32,7 +45,8 @@ The selected harness executable must be on `$PATH`:
 Run `:checkhealth acp_nvim` to verify Neovim and the selected executable.
 Harness processes are not started by `setup()`. acp.nvim does not call
 `Snacks.setup()` or change the user's Snacks configuration. The presentation
-layer is tested with Snacks 2.31.0.
+layer is tested with Snacks 2.31.0. Run `:help acp-nvim` for the concise in-editor
+reference.
 
 ## Configuration
 
@@ -196,6 +210,14 @@ and `p` to answer a pending permission when
 `permission_presentation = "notify"`. The plugin presents exactly the choices
 supplied by the harness.
 
+### Permissions
+
+With `permission_presentation = "auto"`, a focused `vim.ui.select()` prompt
+opens as soon as the harness requests permission. With `"notify"`, Neovim shows
+a notification and the request remains available through `p` in that session's
+transcript. Decisions use only the choices supplied by the harness and are not
+persisted by acp.nvim.
+
 The Snacks session picker uses ACP `session/list` only when the harness
 advertises it and loads selected history only when `loadSession` is supported.
 Unsupported history is simply absent. The picker requests the harness-wide
@@ -267,6 +289,9 @@ and requires no real harness or network access.
   accept/needs-changes state, rollback, and inferred Git diffs are out of scope.
 - File diffs and automatic buffer reconciliation require structured diff content
   from the harness.
+- Harnesses may report sessions whose recorded working directories no longer
+  exist. They remain visible in the picker, but the harness may refuse to load
+  their transcripts until the directory is restored.
 - Usage and model metadata are not yet shown in session buffers.
 - Only one harness is configured per Neovim setup.
 
