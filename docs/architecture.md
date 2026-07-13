@@ -1,4 +1,7 @@
-# Rewrite architecture
+# Current architecture
+
+This document describes the implemented architecture of the current
+pre-release. It is not a roadmap for unimplemented features.
 
 ## Principles
 
@@ -12,7 +15,7 @@
 4. Queued messages are immutable snapshots.
 5. Capabilities control features; harness names only control launch definitions.
 6. Rendering consumes normalized domain events, never raw JSON-RPC messages.
-7. The first release is memory-only and contains no compatibility or migration
+7. The current release is memory-only and contains no compatibility or migration
    layer.
 
 ## Layers
@@ -34,8 +37,9 @@ context store ─ application coordinator ─ session registry/queues
 ```
 
 Dependencies point downward. Transport does not know ACP method names. Protocol
-code does not render buffers. UI modules invoke application actions and render
-read-only projections of state.
+code does not render buffers. UI modules invoke application actions; generated
+lists, previews, and transcripts are read-only projections, while dedicated
+input and instruction buffers capture user text.
 
 ## Implemented module boundaries
 
@@ -96,17 +100,19 @@ health
 ### Context
 
 ```text
-id, path, range, captured_text, local_instruction,
-staged, extmark, diagnostics, symbol, created_at
+id, buffer, extmark, path, start line, end line,
+local instruction, staged flag, changedtick at collection
 ```
 
-The extmark is live editor state. `captured_text` and enrichment are refreshed
-when the context is staged for a message, then frozen in the message snapshot.
+The extmark is live editor state and tracks the line range while the buffer is
+loaded. Sending snapshots the current range, source text, source hash, local
+instruction, and diagnostics reported on the range's first line into a separate
+frozen-context record.
 
 ### Queued message
 
 ```text
-id, instruction, composed_prompt, frozen_contexts
+id, instruction, composed prompt, canonical workspace, frozen contexts
 ```
 
 Queue membership or the session's active slot owns message lifecycle. Completed
@@ -116,8 +122,8 @@ local task history.
 ### Session
 
 ```text
-id, canonical_workspace, state, queue, active_message, transcript, config_options,
-optional discovered session information
+id, canonical workspace, status, connection state, queue, active message,
+transcript, config options, optional discovered session information and error
 ```
 
 The registry may contain provider-discovered sessions that are not attached.
@@ -144,12 +150,13 @@ attention state
 
 ```text
 disconnected → starting → initializing → ready → disconnected
+                              └───────→ failed
 ```
 
-First interaction starts the connection. Any protocol traffic or user action
-updates `last_activity`. The idle timer stops a ready connection only after all
-attached sessions are idle and no activity has occurred for five minutes.
-`VimLeavePre` stops every connection.
+First interaction starts the connection. User operations cancel a scheduled
+idle disconnect. The manager schedules another disconnect after connection,
+discovery, attachment, or prompt work settles and every attached session is
+idle. The default delay is five minutes and `VimLeavePre` stops the connection.
 
 The process launch directory is incidental connection configuration. Canonical
 workspace is carried on each workspace-sensitive ACP request and is the key for
@@ -165,15 +172,16 @@ negotiated `session/resume` or `session/load`. Load replay is idempotent by
 ### Reused-session message
 
 ```text
-stage contexts → freeze/enqueue → remove staged contexts
-→ create/attach session if needed → prompt turn → next queued message
+stage contexts → freeze message → connect/create/reattach reusable session
+→ enqueue → remove staged contexts → prompt turn → next queued message
 ```
 
 ### Explicit-session message
 
 ```text
 stage contexts → freeze message → discover matching-workspace sessions
-→ select or cancel → load/resume selected session → enqueue FIFO → prompt turn
+→ select or cancel → attach selected session if needed
+→ enqueue FIFO → remove staged contexts → prompt turn
 ```
 
 Selection does not consume context. Only a successful enqueue does. A selected
@@ -183,8 +191,8 @@ reuse policy it becomes the reuse binding for subsequent workspace messages.
 ### Fresh-session message
 
 ```text
-stage contexts → freeze/enqueue → remove staged contexts
-→ create dedicated session → prompt turn
+stage contexts → freeze message → connect/create dedicated session
+→ enqueue → remove staged contexts → prompt turn
 ```
 
 Different fresh sessions may run concurrently. One session runs one prompt turn

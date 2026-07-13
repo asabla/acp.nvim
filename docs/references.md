@@ -19,7 +19,7 @@ Primary references:
 - [ACP transports](https://agentclientprotocol.com/protocol/v1/transports)
 - [ACP schema](https://agentclientprotocol.com/protocol/v1/schema)
 
-The first release follows these rules:
+The current implementation follows these rules:
 
 - Initialize before any session operation and reject unsupported protocol
   versions.
@@ -32,13 +32,12 @@ The first release follows these rules:
   incoming requests, notifications, out-of-order responses, cancellation,
   timeouts, and peer exit with pending requests.
 - `session/new`, `session/prompt`, `session/cancel`, and `session/update` are the
-  baseline session surface. Listing, loading, resuming, closing, and other
-  operations are capability-gated.
+  baseline session surface. Listing, loading, and resuming are capability-gated.
 - A prompt turn may contain multiple model/tool cycles and ends only when its
   request resolves with a stop reason.
-- Normalize `session/update` events by their standard discriminant. Preserve
-  unknown events for debug logging without rendering raw protocol traffic in
-  the normal transcript.
+- Normalize `session/update` events by their standard discriminant. Coalesce an
+  unknown event kind into one concise status entry without storing or logging
+  its raw payload.
 - Merge streamed chunks by message identity. Merge tool-call updates by
   `toolCallId` instead of appending every update as a new transcript item.
 - Render structured diff content only when supplied by the agent.
@@ -47,7 +46,7 @@ The first release follows these rules:
   and `session/set_config_option` when available.
 - Session listing uses opaque pagination cursors and is discovery-only. Loading
   or resuming is a separate operation.
-- `session/list` parameters are optional. The first-release picker omits the
+- `session/list` parameters are optional. The current picker omits the
   optional `cwd` filter to show the harness-wide list and follows every opaque
   `nextCursor` until exhausted.
 
@@ -85,8 +84,8 @@ codex-acp
 
 The adapter bundles a compatible Codex dependency and supports model/config
 selection, reasoning, plans, commands, file changes, permissions, terminal
-output, usage, and other ACP events. The first release does not invoke a package
-runner at runtime; users install the adapter executable before using the
+output, usage, and other ACP events. The current release does not invoke a
+package runner at runtime; users install the adapter executable before using the
 `codex` harness identifier.
 
 ### Deferred research: Claude Code
@@ -103,8 +102,8 @@ claude-agent-acp
 
 It uses the Claude Agent SDK and reports context mentions, images, tool calls,
 permission requests, edit review, TODOs, terminals, slash commands, and client
-MCP servers through ACP. Claude Code support is not implemented in the first
-release; this research is retained for a later scope decision.
+MCP servers through ACP. Claude Code support is not implemented; this research
+is retained for a later scope decision.
 
 ## Neovim Lua plugin conventions
 
@@ -115,7 +114,7 @@ Primary references:
 - [Neovim API and extmarks](https://neovim.io/doc/user/api.html#api-extended-marks)
 - [Health checks](https://neovim.io/doc/user/health.html)
 
-The rewrite follows these conventions:
+The current implementation follows these conventions:
 
 - Keep startup code in `plugin/` minimal and load implementation modules from
   `lua/` on demand with `require()`.
@@ -124,19 +123,21 @@ The rewrite follows these conventions:
 - Use `vim.system()` with argument arrays for long-lived ACP subprocesses. Do
   not invoke a shell.
 - Schedule Neovim API work from subprocess callbacks.
-- Use named augroups with descriptions so reloading does not duplicate
-  autocommands.
+- Use a named augroup that is cleared during setup so reloading does not
+  duplicate autocommands.
 - Use `nvim_create_user_command()` for discoverable commands and
   `vim.keymap.set()` with descriptions for configurable mappings.
 - Keep most actions buffer-local to context, dashboard, session, transcript,
   and permission views.
-- Use scratch or `nofile` buffers for generated views and deterministic buffer
-  rendering rather than deeply nested floating interfaces.
+- Use scratch `nofile` or `acwrite` buffers for generated views and
+  deterministic buffer rendering rather than deeply nested floating
+  interfaces.
 - Use one namespace for source-context extmarks. Extmarks track edits without
   creating undo states; explicit deletion owns their lifecycle.
 - Use `vim.notify()` and `:messages` for runtime failures.
 - Provide `lua/acp_nvim/health.lua` so `:checkhealth acp_nvim` verifies the
-  Neovim version, configuration, and harness executables.
+  Neovim version, configured harness executable, and Snacks presentation
+  dependency.
 - Do not block the UI thread. Tests may wait in headless Neovim, but production
   code remains callback/event driven.
 

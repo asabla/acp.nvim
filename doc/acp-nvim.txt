@@ -15,7 +15,7 @@ CONTENTS                                                        *acp-nvim*
 
 acp.nvim collects line ranges as code context, stages them into immutable ACP
 messages, and presents concise harness session transcripts. Neovim 0.10 or
-newer is required. OpenCode and Codex are supported in the first release.
+newer is required. The current pre-release supports OpenCode and Codex.
 
 ===============================================================================
 2. SETUP                                                    *acp-nvim-setup*
@@ -73,7 +73,8 @@ s       Send the staged context.
 S       Choose a workspace session and send the staged context.
 
 The context workbench contains separate context-list, source-preview, and
-overall-instruction panes. Sending freezes staged source and diagnostics.
+overall-instruction panes. Sending freezes staged source and diagnostics
+reported on each context's first line.
 Context is removed only after enqueue succeeds. [ ] is unstaged and [x] is
 staged. Press e from the list to focus the instruction pane. <C-s> or :write
 from that pane sends under session_policy; normal-mode S first chooses an

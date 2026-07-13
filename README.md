@@ -205,7 +205,8 @@ generated views use highlight groups linked to standard colorscheme groups:
 ### Session transcripts
 
 The transcript emphasizes user and agent messages, the current operation,
-plans, failed tools, permission attention, and the completed tool-call count.
+plans, failed tools, permission attention, and the total tool-call count when no
+tool is active.
 Raw tool inputs, outputs, and reasoning are not rendered. Harness-provided
 structured file changes appear as unified diffs under `Changes`.
 
@@ -295,7 +296,8 @@ and requires no real harness or network access.
 ## Current limitations
 
 - Context capture is linewise; exact visual columns are not retained.
-- Tree-sitter symbols are not yet included; intersecting diagnostics are.
+- Tree-sitter symbols are not yet included. Diagnostics are currently collected
+  only from the first line of each staged context.
 - Claude Code, custom harness paths, persistence, parallel worktrees, chat UI,
   accept/needs-changes state, rollback, and inferred Git diffs are out of scope.
 - File diffs and automatic buffer reconciliation require structured diff content
@@ -306,8 +308,9 @@ and requires no real harness or network access.
 - Usage and model metadata are not yet shown in session buffers.
 - Only one harness is configured per Neovim setup.
 
-See [product decisions](docs/product.md), [architecture](docs/architecture.md),
-and [research references](docs/references.md).
+See [product behavior and scope](docs/product.md),
+[architecture](docs/architecture.md), and
+[research references](docs/references.md).
 
 ## License
 

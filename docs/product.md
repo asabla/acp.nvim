@@ -1,4 +1,8 @@
-# Product definition and first-release scope
+# Product behavior and pre-release scope
+
+This document describes the behavior implemented by the current pre-release.
+Potential future work is identified explicitly and is not part of the public
+contract.
 
 ## Product definition
 
@@ -11,7 +15,7 @@ general-purpose chat interface.
 
 ## Primary workflow
 
-The first release is useful when a developer can reliably:
+The current pre-release implements this primary workflow:
 
 1. Mark one interval of code as context.
 2. Mark another interval with its own local instruction.
@@ -25,15 +29,14 @@ The first release is useful when a developer can reliably:
 
 A context is evidence for a future message, not an edit boundary. It contains:
 
-- a file path and exact position or range;
-- captured source text;
+- a file-backed buffer path and a live line range tracked by an extmark;
+- source text captured from the current buffer when sending begins;
 - an optional local instruction;
-- optional Tree-sitter structural information;
-- optional LSP symbols and diagnostics.
+- Neovim diagnostics reported on the context's first line when sending begins.
 
-Tree-sitter and LSP data enrich context when available. A cursor-only context is
-still useful with only its file and position. Contexts remain visible in source
-buffers through Neovim signs, extmarks, or virtual text.
+Context capture is linewise. In normal mode it captures the cursor line; in
+visual mode it captures the selected lines. Contexts remain visible in loaded
+source buffers through signs and virtual text attached to their extmarks.
 
 The context view combines the useful parts of `git status` and
 `git commit --verbose`:
@@ -41,8 +44,8 @@ The context view combines the useful parts of `git status` and
 - contexts are staged or unstaged individually;
 - stage-all and unstage-all operations are available;
 - contexts can be removed, reordered, inspected, and opened at their source;
-- an editable overall instruction sits above a verbose preview of staged code,
-  local instructions, diagnostics, and structural metadata.
+- a separate editable pane holds the overall instruction while the selected
+  context's source and local instruction remain in a read-only preview.
 
 Sending succeeds atomically from the user's perspective: the overall
 instruction and staged contexts are frozen into an immutable queued message,
@@ -54,11 +57,12 @@ remain. If enqueueing fails, no contexts are removed.
 The harness is authoritative for session identity and history. The plugin does
 not maintain a parallel task or review history.
 
-A queued message contains the overall instruction, frozen contexts and local
-notes, available structural and diagnostic metadata, project root, harness,
-model, and session policy. Messages waiting in one session run first-in,
-first-out. Pending messages are immutable and cancellable; they are not editable
-or reorderable.
+A queued message contains the overall instruction, composed prompt, canonical
+workspace, and frozen contexts with their local notes and diagnostics. Harness,
+model, and session policy come from plugin configuration and are applied during
+connection, session setup, or enqueueing rather than duplicated in the message.
+Messages waiting in one session run first-in, first-out. Pending messages are
+immutable and cancellable; they are not editable or reorderable.
 
 The default policy reuses the current project session and queues later messages
 while one prompt is active. Cancelling the active prompt preserves the session
@@ -74,19 +78,19 @@ Cancelling selection leaves the context working set unchanged.
 Connections belong to one Neovim instance. They start lazily when the user
 first opens the session picker, explores sessions, attaches, or sends work.
 Context collection alone does not connect. A connection closes when Neovim
-exits or after every session is idle and no activity occurs for five minutes.
+exits or, by default, after every session remains idle for five minutes.
 
-This ownership boundary must be documented and isolated in the implementation.
-A future external daemon may provide cross-instance or exit-surviving sessions,
-but it is not part of the first release.
+This ownership boundary is isolated in the implementation. A future external
+daemon could provide cross-instance or exit-surviving sessions, but none is
+implemented by the current pre-release.
 
 ## Session picker and detail
 
 The top-level picker is intentionally small. It lists the selected harness's
-available sessions across working directories, their reported directory, and
-whether each session is running or idle. Its primary actions are opening an
-attached session and loading available history. New sessions are created by
-sending work under the configured session policy.
+sessions across working directories with their reported directory and current
+local status. Its primary actions are opening an attached session and loading
+available history. New sessions are created by sending work under the
+configured session policy.
 
 Session detail presents the interaction stream:
 
@@ -94,11 +98,11 @@ Session detail presents the interaction stream:
 - the currently active operation is shown while a session is running;
 - a completed turn shows its total tool-call count;
 - plans are compact and update in place;
-- read and search tools remain collapsed by default;
-- failures and permission requests are prominent;
-- model, usage, and session state belong in metadata rather than message text;
-- tool details and raw input/output are available only on demand;
-- raw ACP traffic appears only in explicit debug logs.
+- successful tool details, raw input/output, thoughts, model, and usage metadata
+  are not rendered;
+- failed tool titles and permission requests are prominent;
+- session, workspace, and connection state appear in the view header;
+- raw ACP traffic is neither transcript content nor logged by this release.
 
 Changed files and diffs are rendered only when the harness supplies structured
 session data for them. The plugin does not infer that the repository's current
@@ -107,23 +111,24 @@ Git diff belongs to a particular current or historical session.
 ## Permissions
 
 Permission requests are handled directly in Neovim. By default a focused
-permission window opens automatically. A notification-only presentation is
-configurable, but unresolved requests always remain visibly associated with
-their session.
+permission selector opens automatically. In notification mode, Neovim notifies
+the user and `p` in the corresponding session transcript opens the pending
+request.
 
 The client presents exactly the choices supplied by the harness. It does not
 invent approval scopes, persist decisions, or implement separate permission
-rules in the first release.
+rules in the current pre-release.
 
 ## Buffer reconciliation
 
 Harnesses work against files, so disk content is authoritative.
 
-- Unmodified loaded buffers refresh automatically after relevant disk changes.
-- A buffer with unsaved changes prompts before reconciliation.
-- Accepting disk changes should attempt a merge.
-- If a safe merge is unavailable, the buffer is preserved and the user receives
-  an explicit conflict or overwrite decision.
+- A loaded, unmodified buffer refreshes automatically only when a structured ACP
+  diff's new text matches the file on disk.
+- A loaded buffer with unsaved changes offers merge, keep-buffer, and explicit
+  reload choices under the same condition.
+- Merge uses Git's three-way merge when Git is available.
+- A failed, unavailable, or conflicting merge preserves the unsaved buffer.
 
 Git and ordinary editor workflows own acceptance, rollback, and history. The
 plugin does not implement accept, needs-changes, safe-revert, or patch-ownership
@@ -131,24 +136,25 @@ layers. Iteration is another contextual message in the same session.
 
 ## Neovim interaction surface
 
-The first release exposes four globally mappable actions:
+The current release exposes five globally mappable actions:
 
 - add context immediately;
 - add context with a local instruction;
+- remove contexts intersecting a line range;
 - open the current context view;
 - open the session picker.
 
-Sending work happens from the context view. Session prompting, transcript
-inspection, cancellation, permissions, and detail inspection are buffer-local
-actions in the relevant session view.
+Sending work happens from the context view. Transcript inspection, active-turn
+cancellation, queued-message cancellation, and permission responses are
+buffer-local actions in the relevant session view.
 
 Runtime failures follow Neovim conventions: `vim.notify()`, `:messages`, and
 session status for user-facing failures; `:checkhealth` for configuration and
-executable checks; and optional sensitive debug logs below `stdpath("state")`.
+executable checks. Protocol logging is not implemented by this release.
 
 ## Configuration scope
 
-The intended first-release configuration includes:
+The implemented configuration includes:
 
 - harness identifier: `codex` or `opencode`;
 - model identifier as a string;
@@ -157,18 +163,18 @@ The intended first-release configuration includes:
 - keymaps;
 - Snacks-backed view dimensions and transcript placement.
 
-The plugin owns built-in launch definitions. Custom executable paths and wrapper
-commands are deferred until a demonstrated need exists.
+The plugin owns built-in launch definitions. Custom executable paths and
+wrapper commands are not implemented.
 
 ## State and compatibility
 
-The first rewrite is memory-only. Collected context, outgoing queues, local
+The current release is memory-only. Collected context, outgoing queues, local
 session indexes, and transcript caches do not persist across Neovim restarts.
 Session discovery and history come from the harness after reconnecting.
 
-This is a clean implementation, not a migration. The old commands,
-configuration, persistence format, buffer names, compatibility aliases, task
-state machine, review decisions, change tracker, and revert system are not part
-of the new public contract.
+No compatibility or migration layer is provided for earlier prototypes. Their
+commands, configuration, persistence format, buffer names, task state machine,
+review decisions, change tracker, and revert system are not part of the current
+public contract.
 
-Claude Code support is deferred until after the first release.
+Claude Code support is not implemented and remains a future scope decision.
