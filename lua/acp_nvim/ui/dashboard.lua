@@ -1,5 +1,6 @@
 local Session = require("acp_nvim.ui.session")
 local SnacksUI = require("acp_nvim.ui.snacks")
+local Workspace = require("acp_nvim.workspace")
 
 local M = {}
 
@@ -13,22 +14,28 @@ local status_highlights = {
   empty = "AcpNvimStatus",
 }
 
-local function picker_items(state)
+local function entry_workspace(entry)
+  return (entry.session and entry.session.cwd) or (entry.info and entry.info.cwd)
+end
+
+local function picker_items(state, opts)
   local items = {}
   for _, entry in ipairs(state.dashboard_workspace and state.manager:entries(state.dashboard_workspace) or {}) do
-    local cwd = (entry.session and entry.session.cwd) or (entry.info and entry.info.cwd) or ""
-    items[#items + 1] = {
-      text = table.concat({ entry.status, entry.id, entry.title or "", cwd }, " "),
-      id = entry.id,
-      entry = entry,
-      status = entry.status,
-      title = entry.title or "",
-      cwd = cwd,
-    }
+    if not opts.filter or opts.filter(entry) then
+      local cwd = entry_workspace(entry) or ""
+      items[#items + 1] = {
+        text = table.concat({ entry.status, entry.id, entry.title or "", cwd }, " "),
+        id = entry.id,
+        entry = entry,
+        status = entry.status,
+        title = entry.title or "",
+        cwd = cwd,
+      }
+    end
   end
   if #items == 0 then
     local discovery = state.dashboard_workspace and state.manager.discovery and state.manager.discovery[state.dashboard_workspace] or nil
-    local status, message = "empty", "No sessions reported by this harness"
+    local status, message = "empty", opts.empty_message or "No sessions reported by this harness"
     if not discovery or discovery.status == "loading" then
       status, message = "loading", "Discovering sessions…"
     elseif discovery.status == "failed" then
@@ -41,7 +48,7 @@ local function picker_items(state)
   return items
 end
 
-local function preview_lines(state, entry)
+local function preview_lines(state, entry, action_help)
   if entry.session then return Session.lines(state, entry.id) end
   local info = entry.info or {}
   return {
@@ -51,7 +58,7 @@ local function preview_lines(state, entry)
     "",
     entry.title or info.title or "Historical session",
     "",
-    "Press <CR> to load its transcript.",
+    action_help or "Press <CR> to load its transcript.",
   }
 end
 
@@ -79,11 +86,12 @@ end
 function M.render(state)
   local picker = state.session_picker
   if not picker or picker.closed then return end
-  picker.opts.items = picker_items(state)
+  picker.opts.items = picker_items(state, state.session_picker_options or {})
   picker:find({ refresh = true })
 end
 
-function M.open(state, workspace)
+function M.open(state, workspace, opts)
+  opts = opts or {}
   local snacks, dependency_error = SnacksUI.get()
   if not snacks then return nil, dependency_error end
   state.dashboard_workspace = workspace
@@ -93,8 +101,8 @@ function M.open(state, workspace)
   local ui = state.config.ui.sessions
   local picker
   picker = snacks.picker.pick({
-    title = ("ACP sessions — %s"):format(state.config.harness),
-    items = picker_items(state),
+    title = opts.title or ("ACP sessions — %s"):format(state.config.harness),
+    items = picker_items(state, opts),
     show_empty = true,
     format = function(item)
       return {
@@ -106,19 +114,27 @@ function M.open(state, workspace)
     end,
     preview = function(ctx)
       ctx.preview:set_title("Transcript")
-      ctx.preview:set_lines(ctx.item.entry and preview_lines(state, ctx.item.entry) or { "# ACP sessions", "", ctx.item.message })
+      ctx.preview:set_lines(ctx.item.entry and preview_lines(state, ctx.item.entry, opts.action_help) or { "# ACP sessions", "", ctx.item.message })
       vim.bo[ctx.buf].filetype = "acp-session"
     end,
-    confirm = function(selected_picker, item) open_entry(state, selected_picker, item) end,
+    confirm = function(selected_picker, item)
+      if opts.on_select and item and item.entry then
+        selected_picker:close(); opts.on_select(item.entry)
+      else
+        open_entry(state, selected_picker, item)
+      end
+    end,
     layout = {
       preset = "default",
       layout = { width = ui.width, height = ui.height },
     },
     on_close = function()
-      if state.session_picker == picker then state.session_picker = nil end
+      if state.session_picker == picker then
+        state.session_picker, state.session_picker_options = nil, nil
+      end
     end,
   })
-  state.session_picker = picker
+  state.session_picker, state.session_picker_options = picker, opts
   state.manager:discover(workspace, function(discovery_error)
     if discovery_error then
       vim.notify("acp.nvim: " .. discovery_error, vim.log.levels.ERROR)
@@ -127,6 +143,20 @@ function M.open(state, workspace)
     end
   end)
   return picker
+end
+
+function M.select(state, workspace, callback)
+  local canonical_workspace = assert(Workspace.canonical(workspace))
+  return M.open(state, canonical_workspace, {
+    title = ("Send to ACP session — %s"):format(state.config.harness),
+    empty_message = "No sessions reported for this workspace",
+    action_help = "Press <CR> to send the staged message to this session.",
+    filter = function(entry)
+      local cwd = entry_workspace(entry)
+      return cwd and Workspace.canonical(cwd) == canonical_workspace
+    end,
+    on_select = function(entry) callback(entry.id) end,
+  })
 end
 
 return M

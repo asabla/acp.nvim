@@ -100,7 +100,7 @@ function M.render(state, opts)
   local lines = {
     "# Collected context",
     "# x toggle · a/u all/none · d remove · J/K reorder",
-    "# e instruction · <CR> source · s send · q close",
+    "# e instruction · <CR> source · s send · S choose session · q close",
     "",
   }
   local line_ids = {}
@@ -191,10 +191,12 @@ local function ensure_buffers(state)
   map(list_buf, "n", "e", function() focus_instruction(state) end, "Edit overall instruction")
   map(list_buf, "n", "<CR>", function() open_source(state) end, "Open context source")
   map(list_buf, "n", "s", function() capture_instruction(state); state.send() end, "Send staged context")
+  map(list_buf, "n", "S", function() capture_instruction(state); state.send_to_session() end, "Send staged context to session")
   map(list_buf, "n", "q", function() close(state) end, "Close context")
   map(preview_buf, "n", "q", function() close(state) end, "Close context")
   map(instruction_buf, { "n", "i" }, "<C-s>", function() capture_instruction(state); state.send() end, "Send staged context")
   map(instruction_buf, "n", "s", function() capture_instruction(state); state.send() end, "Send staged context")
+  map(instruction_buf, "n", "S", function() capture_instruction(state); state.send_to_session() end, "Send staged context to session")
   map(instruction_buf, "n", "q", function() capture_instruction(state); close(state) end, "Close context")
 
   vim.api.nvim_create_autocmd("CursorMoved", {

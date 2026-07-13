@@ -86,26 +86,34 @@ function M.setup(opts)
       end
     end,
   })
-  state.send = function()
+  local function send(select_session)
     local contexts, freeze_error = state.store:freeze_staged()
     if not contexts then return notify_error(freeze_error) end
     local paths = {}; for _, context in ipairs(contexts) do paths[#paths + 1] = context.path end
     local workspace, workspace_error = Workspace.resolve(paths, vim.fn.getcwd())
     if not workspace then return notify_error(workspace_error) end
-    local function enqueue()
+    local function enqueue(session_id)
       local prompt, prompt_error = Prompt.build(state.instruction, contexts, workspace)
       if not prompt then return notify_error(prompt_error) end
-      state.manager:enqueue({ instruction = state.instruction, prompt = prompt, contexts = contexts, workspace = workspace }, function(queue_error, session_id)
+      local message = { instruction = state.instruction, prompt = prompt, contexts = contexts, workspace = workspace }
+      local callback = function(queue_error, queued_session_id)
         vim.schedule(function()
           if queue_error then return notify_error(queue_error) end
           local ids = {}; for _, context in ipairs(contexts) do ids[#ids + 1] = context.id end
           state.store:consume(ids); state.instruction = ""
           require("acp_nvim.ui.context").render(state, { skip_capture = true })
           if state.context_layout and not state.context_layout.closed then state.context_layout:close() end
-          local _, open_error = require("acp_nvim.ui.session").open(state, session_id)
+          local _, open_error = require("acp_nvim.ui.session").open(state, queued_session_id)
           if open_error then notify_error(open_error) end
         end)
-      end)
+      end
+      if session_id then state.manager:enqueue_to(session_id, message, callback)
+      else state.manager:enqueue(message, callback) end
+    end
+    local function submit()
+      if not select_session then return enqueue() end
+      local picker, picker_error = require("acp_nvim.ui.dashboard").select(state, workspace, enqueue)
+      if not picker and picker_error then notify_error(picker_error) end
     end
     if state.instruction:match("^%s*$") then
       input(state, "Overall instruction", state.instruction, function(value)
@@ -113,10 +121,12 @@ function M.setup(opts)
         if value:match("^%s*$") then return notify_error("an overall instruction is required") end
         state.instruction = value
         require("acp_nvim.ui.context").render(state, { skip_capture = true })
-        enqueue()
+        submit()
       end)
-    else enqueue() end
+    else submit() end
   end
+  state.send = function() send(false) end
+  state.send_to_session = function() send(true) end
   M._state = state
   local actions = {
     add_context = {

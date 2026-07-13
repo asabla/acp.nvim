@@ -342,6 +342,35 @@ test("session picker formats its discovery placeholder", function()
   picker:close()
 end)
 
+test("session target picker filters by workspace and returns the selected id", function()
+  local workspace = assert(require("acp_nvim.workspace").canonical("/tmp/project"))
+  local entries = {
+    { id = "matching", status = "available", title = "Matching", info = { cwd = workspace } },
+    { id = "other", status = "available", title = "Other", info = { cwd = "/tmp/other" } },
+  }
+  local state = {
+    config = assert(require("acp_nvim.config").resolve({})),
+    manager = {
+      sessions = {},
+      discovery = { [workspace] = { status = "ready" } },
+      entries = function() return entries end,
+      discover = function(_, _, callback) callback(nil, entries) end,
+    },
+  }
+  local selected
+  local picker = assert(require("acp_nvim.ui.dashboard").select(state, workspace, function(id) selected = id end))
+  equal(#picker.opts.items, 1); equal(picker.opts.items[1].id, "matching")
+  local preview = { lines = nil }
+  function preview:set_title() end
+  function preview:set_lines(lines) self.lines = lines end
+  local preview_buf = vim.api.nvim_create_buf(false, true)
+  picker.opts.preview({ preview = preview, item = picker.opts.items[1], buf = preview_buf })
+  truthy(table.concat(preview.lines, "\n"):find("send the staged message", 1, true))
+  picker.opts.confirm(picker, picker.opts.items[1])
+  equal(selected, "matching"); equal(picker.closed, true)
+  vim.api.nvim_buf_delete(preview_buf, { force = true })
+end)
+
 test("multiline input keeps its width and grows only to its maximum height", function()
   local result
   local input = require("acp_nvim.ui.input").open({
@@ -776,6 +805,59 @@ test("e2e: sending context uses its workspace instead of setup cwd", function()
 
   app._reset(); vim.api.nvim_buf_delete(source_buf, { force = true }); vim.fn.chdir(original_cwd)
   vim.fn.delete(setup_root, "rf"); vim.fn.delete(context_root, "rf")
+end)
+
+test("e2e: choose a workspace session without consuming context on picker cancellation", function()
+  local app = require("acp_nvim")
+  app.setup({ idle_timeout = 0 })
+  local state = app._state
+  local source_buf = vim.api.nvim_create_buf(true, false)
+  vim.api.nvim_buf_set_name(source_buf, vim.fn.tempname() .. ".lua")
+  vim.api.nvim_buf_set_lines(source_buf, 0, -1, false, { "return 'continue here'" })
+  vim.api.nvim_set_current_buf(source_buf)
+  app.add_context(source_buf, 1, 1); state.store:stage_all(true); state.instruction = "Continue in the selected session"
+  local workspace = assert(require("acp_nvim.workspace").resolve({ vim.api.nvim_buf_get_name(source_buf) }, vim.fn.getcwd()))
+
+  local Transcript = require("acp_nvim.sessions.transcript")
+  local entries = {
+    { id = "target", status = "available", title = "Target", info = { cwd = workspace } },
+    { id = "other", status = "available", title = "Other", info = { cwd = "/tmp/other" } },
+  }
+  local fake_manager = { sessions = {}, discovery = { [workspace] = { status = "ready" } } }
+  function fake_manager:entries() return entries end
+  function fake_manager:discover(_, callback) callback(nil, entries) end
+  function fake_manager:enqueue_to(id, message, callback)
+    self.target, self.message = id, message
+    local transcript = Transcript.new()
+    transcript:update({ sessionUpdate = "agent_message_chunk", content = { text = "Continued" } })
+    self.sessions[id] = { id = id, cwd = workspace, status = "idle", queue = {}, transcript = transcript }
+    callback(nil, id, 1)
+  end
+  function fake_manager:stop() end
+  function fake_manager:cancel() return true end
+  function fake_manager:cancel_queued() return true end
+  state.manager = fake_manager
+
+  local context_buf = app.open_context()
+  truthy(table.concat(vim.api.nvim_buf_get_lines(context_buf, 0, -1, false), "\n"):find("S choose session", 1, true))
+  local instruction_mapping = vim.api.nvim_buf_call(state.context_instruction_buf, function()
+    return vim.fn.maparg("S", "n", false, true).callback
+  end)
+  truthy(type(instruction_mapping) == "function")
+  vim.fn.maparg("S", "n", false, true).callback()
+  local cancelled_picker = state.session_picker
+  equal(#cancelled_picker.opts.items, 1); equal(cancelled_picker.opts.items[1].id, "target")
+  cancelled_picker:close()
+  equal(#state.store:list(), 1); equal(state.instruction, "Continue in the selected session")
+
+  vim.fn.maparg("S", "n", false, true).callback()
+  local picker = state.session_picker
+  picker.opts.confirm(picker, picker.opts.items[1])
+  wait_for(function() return fake_manager.message ~= nil and #state.store:list() == 0 end, "selected session did not receive context")
+  equal(fake_manager.target, "target"); equal(fake_manager.message.workspace, workspace)
+  equal(vim.api.nvim_buf_get_name(0), "acp://session/target")
+  truthy(table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), "\n"):find("Continued", 1, true))
+  vim.api.nvim_buf_delete(source_buf, { force = true }); app._reset()
 end)
 
 test("context list actions update the separate source preview", function()
