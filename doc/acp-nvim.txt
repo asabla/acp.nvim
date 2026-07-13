@@ -92,7 +92,8 @@ five idle minutes by default or when Neovim exits.
 
 One harness connection may contain sessions for several workspaces. Reuse is
 keyed by canonical workspace, resolved when context is frozen. Dashboard
-discovery is scoped to the workspace displayed in its header.
+discovery is harness-wide. It shows each reported workspace and loads a
+historical session with that workspace rather than the current editor directory.
 
 Session transcripts show messages, plans, current activity, failures, tool
 count, permissions, and harness-provided diffs. Press c to cancel an active
@@ -106,8 +107,9 @@ Session discovery and loading are capability-gated. No provider-specific
 history fallback is used.
 
 The connection process has one launch directory, but every workspace-sensitive
-ACP request carries the canonical project directory. Session identity and reuse
-therefore do not depend on where setup() first ran.
+ACP request carries the canonical project directory. session/list is
+deliberately unfiltered so sessions from other projects remain discoverable.
+Session identity and reuse therefore do not depend on where setup() first ran.
 
 Idle disconnect marks known sessions detached without forgetting workspace
 reuse. The next message reattaches with session/resume, falling back to

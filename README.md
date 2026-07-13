@@ -198,9 +198,11 @@ supplied by the harness.
 
 The Snacks session picker uses ACP `session/list` only when the harness
 advertises it and loads selected history only when `loadSession` is supported.
-Unsupported history is simply absent. Discovery is scoped to the current
-canonical workspace. Selecting an attached session opens its transcript;
-selecting a historical session loads its history first.
+Unsupported history is simply absent. The picker requests the harness-wide
+session list, so sessions from other working directories remain discoverable.
+Their reported working directories are shown and are used when loading them.
+Selecting an attached session opens its transcript; selecting a historical
+session loads its history first.
 
 ## Sessions and connections
 
@@ -217,9 +219,11 @@ ambiguous working directory.
 
 The subprocess has one launch directory because that is how operating systems
 start processes, but it is not used as session identity. Every ACP
-`session/new`, `session/list`, `session/load`, and `session/resume` request gets
-the canonical workspace for that operation. OpenCode and Codex ACP adapters are
-therefore handled by the same protocol-level workspace model.
+`session/new`, `session/load`, and `session/resume` request gets the canonical
+workspace for that operation. `session/list` is deliberately unfiltered; ACP's
+optional `cwd` parameter would otherwise hide sessions from other projects.
+OpenCode and Codex ACP adapters are therefore handled by the same
+protocol-level workspace model.
 
 State collected by the plugin is memory-only. Harness-provided session history
 can be rediscovered after reconnecting; local context and queues cannot.

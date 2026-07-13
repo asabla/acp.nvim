@@ -1,6 +1,6 @@
 # Research references
 
-Research was refreshed on 2026-07-12. Implementation decisions should be
+Research was refreshed on 2026-07-13. Implementation decisions should be
 checked against the current ACP v1 specification and the installed harness
 versions when behavior differs.
 
@@ -47,12 +47,19 @@ The first release follows these rules:
   and `session/set_config_option` when available.
 - Session listing uses opaque pagination cursors and is discovery-only. Loading
   or resuming is a separate operation.
+- `session/list` parameters are optional. The first-release picker omits the
+  optional `cwd` filter to show the harness-wide list and follows every opaque
+  `nextCursor` until exhausted.
 
 ## Harness launch definitions
 
 ### OpenCode
 
 Primary reference: [OpenCode ACP support](https://opencode.ai/docs/acp/).
+
+OpenCode's [CLI session commands](https://opencode.ai/docs/cli/#session) expose
+`opencode session list` as the native all-session view. Its ACP endpoint likewise
+returns the global session index when `session/list` omits `cwd`.
 
 OpenCode ships a native ACP command:
 

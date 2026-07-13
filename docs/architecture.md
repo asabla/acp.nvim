@@ -121,6 +121,9 @@ optional discovered session information
 
 The registry may contain provider-discovered sessions that are not attached.
 Only attached or newly created sessions have local queues and live transcripts.
+Discovery is connection-wide: `session/list` omits ACP's optional workspace
+filter. A discovered session's reported workspace is authoritative when loading
+it and remains independent from the directory in which the picker was opened.
 
 ### Transcript projection
 
@@ -149,7 +152,9 @@ attached sessions are idle and no activity has occurred for five minutes.
 
 The process launch directory is incidental connection configuration. Canonical
 workspace is carried on each workspace-sensitive ACP request and is the key for
-discovery and reuse; it is never inferred from the process cwd after setup.
+reuse; it is never inferred from the process cwd after setup. Session discovery
+is global to the connection and deliberately does not apply ACP's optional
+`cwd` filter.
 
 Connection shutdown marks session attachments detached but preserves canonical
 workspace reuse bindings. Before dispatch, detached sessions are restored with

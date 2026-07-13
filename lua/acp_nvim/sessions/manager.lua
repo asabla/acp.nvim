@@ -207,7 +207,7 @@ function Manager:discover(workspace, callback)
     end
     local found, order = {}, {}
     local function page(cursor)
-      local params = { cwd = workspace }
+      local params = vim.empty_dict()
       if cursor then params.cursor = cursor end
       self.client:request("session/list", params, function(err, result)
         if err then self.discovery[workspace] = { status = "failed", error = err.message }; self:_changed(); return callback(err.message) end
@@ -239,8 +239,17 @@ function Manager:entries(workspace)
   end
   for _, id in ipairs(self.discovered_by_workspace[workspace] or {}) do
     if not included[id] then
-      local info = self.discovered[id]
-      entries[#entries + 1] = { id = id, status = "available", title = info and info.title, info = info }
+      local session = self.sessions[id]
+      if session then
+        entries[#entries + 1] = {
+          id = id,
+          status = session.connection_state == "detached" and "detached" or session.status,
+          session = session,
+        }
+      else
+        local info = self.discovered[id]
+        entries[#entries + 1] = { id = id, status = "available", title = info and info.title, info = info }
+      end
     end
   end
   return entries
@@ -249,7 +258,7 @@ end
 function Manager:attach(session_id, workspace, callback)
   if type(workspace) == "function" then callback, workspace = workspace, nil end
   local info = self.discovered[session_id]
-  workspace = assert(Workspace.canonical(workspace or (info and info.cwd) or self.process_cwd))
+  workspace = assert(Workspace.canonical((info and info.cwd) or workspace or self.process_cwd))
   self:_ensure_client(function(connection_error)
     if connection_error then return callback(connection_error) end
     if self.sessions[session_id] then return self:_ensure_attached(self.sessions[session_id], function(err) callback(err, self.sessions[session_id]) end) end

@@ -16,17 +16,19 @@ local status_highlights = {
 local function picker_items(state)
   local items = {}
   for _, entry in ipairs(state.dashboard_workspace and state.manager:entries(state.dashboard_workspace) or {}) do
+    local cwd = (entry.session and entry.session.cwd) or (entry.info and entry.info.cwd) or ""
     items[#items + 1] = {
-      text = table.concat({ entry.status, entry.id, entry.title or "" }, " "),
+      text = table.concat({ entry.status, entry.id, entry.title or "", cwd }, " "),
       id = entry.id,
       entry = entry,
       status = entry.status,
       title = entry.title or "",
+      cwd = cwd,
     }
   end
   if #items == 0 then
     local discovery = state.dashboard_workspace and state.manager.discovery and state.manager.discovery[state.dashboard_workspace] or nil
-    local status, message = "empty", "No sessions reported for this workspace"
+    local status, message = "empty", "No sessions reported by this harness"
     if not discovery or discovery.status == "loading" then
       status, message = "loading", "Discovering sessions…"
     elseif discovery.status == "failed" then
@@ -34,7 +36,7 @@ local function picker_items(state)
     elseif discovery.status == "unsupported" then
       message = "Session discovery is not supported by this harness"
     end
-    items[1] = { text = message, id = message, status = status, title = "", message = message }
+    items[1] = { text = message, id = message, status = status, title = "", cwd = "", message = message }
   end
   return items
 end
@@ -62,7 +64,7 @@ local function open_entry(state, picker, item)
     if open_error then vim.notify("acp.nvim: " .. open_error, vim.log.levels.ERROR) end
     return
   end
-  state.manager:attach(entry.id, state.dashboard_workspace, function(attach_error)
+  state.manager:attach(entry.id, function(attach_error)
     vim.schedule(function()
       if attach_error then
         vim.notify("acp.nvim: " .. attach_error, vim.log.levels.ERROR)
@@ -99,6 +101,7 @@ function M.open(state, workspace)
         { ("%-12s"):format(item.status), status_highlights[item.status] or "AcpNvimStatus" },
         { item.id, "AcpNvimTitle" },
         { item.title ~= "" and ("  " .. item.title) or "", "Comment" },
+        { item.cwd and item.cwd ~= "" and ("  " .. item.cwd) or "", "Comment" },
       }
     end,
     preview = function(ctx)

@@ -77,9 +77,10 @@ but it is not part of the first release.
 ## Session picker and detail
 
 The top-level picker is intentionally small. It lists the selected harness's
-available sessions and whether each session is running or idle. Its primary
-actions are opening an attached session and loading available history. New
-sessions are created by sending work under the configured session policy.
+available sessions across working directories, their reported directory, and
+whether each session is running or idle. Its primary actions are opening an
+attached session and loading available history. New sessions are created by
+sending work under the configured session policy.
 
 Session detail presents the interaction stream:
 

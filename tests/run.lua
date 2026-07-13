@@ -297,8 +297,8 @@ test("session picker formats titles and statuses", function()
       discovery = { ["/tmp/project"] = { status = "ready" } },
       entries = function() return entries end,
       discover = function(_, _, callback) callback(nil, entries) end,
-      attach = function(_, id, workspace, callback)
-        sessions[id] = { id = id, cwd = workspace, status = "idle", queue = {}, transcript = Transcript.new() }
+      attach = function(_, id, callback)
+        sessions[id] = { id = id, cwd = entries[3].info.cwd, status = "idle", queue = {}, transcript = Transcript.new() }
         sessions[id].transcript:update({ sessionUpdate = "agent_message_chunk", content = { text = "Restored" } })
         callback(nil, sessions[id])
       end,
@@ -311,7 +311,7 @@ test("session picker formats titles and statuses", function()
   local running = picker.opts.format(picker.opts.items[1])
   equal(running[1][2], "AcpNvimActive")
   local available = picker.opts.format(picker.opts.items[3])
-  equal(available[1][2], "AcpNvimUnstaged"); equal(available[3][1], "  History")
+  equal(available[1][2], "AcpNvimUnstaged"); equal(available[3][1], "  History"); equal(available[4][1], "  /tmp/project")
   local preview = { lines = nil }
   function preview:set_title() end
   function preview:set_lines(lines) self.lines = lines end
@@ -323,6 +323,23 @@ test("session picker formats titles and statuses", function()
   truthy(table.concat(vim.api.nvim_buf_get_lines(state.session_bufs["available-session"], 0, -1, false), "\n"):find("Restored", 1, true))
   state.session_views["available-session"]:close()
   vim.api.nvim_buf_delete(preview_buf, { force = true })
+end)
+
+test("session picker formats its discovery placeholder", function()
+  local state = {
+    config = assert(require("acp_nvim.config").resolve({})),
+    manager = {
+      sessions = {},
+      discovery = { ["/tmp/project"] = { status = "ready" } },
+      entries = function() return {} end,
+      discover = function(_, _, callback) callback(nil, {}) end,
+    },
+  }
+  local picker = assert(require("acp_nvim.ui.dashboard").open(state, "/tmp/project"))
+  equal(#picker.opts.items, 1)
+  local formatted = picker.opts.format(picker.opts.items[1])
+  equal(formatted[4][1], "")
+  picker:close()
 end)
 
 test("multiline input keeps its width and grows only to its maximum height", function()
@@ -787,15 +804,17 @@ test("source-buffer removal mapping deletes intersecting context", function()
 end)
 
 test("session discovery is capability-gated, paginated, and load replays transcript", function()
-  local callbacks, list_calls = nil, 0
+  local callbacks, list_calls, list_params, load_params = nil, 0, {}, nil
   local fake = { state = "disconnected", capabilities = { loadSession = true, sessionCapabilities = { list = {} } } }
   function fake:start(cb) self.state = "ready"; cb(); return true end
   function fake:request(method, params, cb)
     if method == "session/list" then
       list_calls = list_calls + 1
-      if not params.cursor then cb(nil, { sessions = { { sessionId = "old", cwd = "/tmp", title = "Earlier" } }, nextCursor = "next" })
-      else cb(nil, { sessions = { { sessionId = "older", cwd = "/tmp" } } }) end
+      list_params[#list_params + 1] = vim.deepcopy(params)
+      if not params.cursor then cb(nil, { sessions = { { sessionId = "old", cwd = "/tmp/history", title = "Earlier" } }, nextCursor = "next" })
+      else cb(nil, { sessions = { { sessionId = "older", cwd = "/tmp/other" } } }) end
     elseif method == "session/load" then
+      load_params = vim.deepcopy(params)
       callbacks.on_update({ sessionId = params.sessionId, update = { sessionUpdate = "user_message_chunk", messageId = "u1", content = { text = "history" } } })
       cb(nil, {})
     end
@@ -807,9 +826,14 @@ test("session discovery is capability-gated, paginated, and load replays transcr
   local discovered
   manager:discover(function(err, result) equal(err, nil); discovered = result end)
   equal(list_calls, 2); truthy(discovered.old); truthy(discovered.older)
+  equal(vim.json.encode(list_params[1]), "{}"); equal(list_params[2], { cursor = "next" })
   local loaded
   manager:attach("old", function(err, session) equal(err, nil); loaded = session end)
-  equal(loaded.status, "idle"); equal(loaded.transcript.events[1].text, "history")
+  equal(loaded.status, "idle"); equal(loaded.cwd, "/tmp/history"); equal(load_params.cwd, "/tmp/history")
+  equal(loaded.transcript.events[1].text, "history")
+  local entry
+  for _, candidate in ipairs(manager:entries(manager.process_cwd)) do if candidate.id == "old" then entry = candidate end end
+  equal(entry.session, loaded); equal(entry.status, "idle")
   manager:stop()
 end)
 
