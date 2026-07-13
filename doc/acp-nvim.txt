@@ -4,11 +4,13 @@
 CONTENTS                                                        *acp-nvim*
 
 1. Introduction                                      |acp-nvim-introduction|
-2. Setup                                                    |acp-nvim-setup|
-3. Commands                                              |acp-nvim-commands|
-4. Context view                                          |acp-nvim-context|
-5. Sessions                                              |acp-nvim-sessions|
-6. Health and limitations                                  |acp-nvim-health|
+2. Installation and authentication                  |acp-nvim-installation|
+3. Setup                                                    |acp-nvim-setup|
+4. Options                                                |acp-nvim-options|
+5. Commands                                              |acp-nvim-commands|
+6. Context view                                          |acp-nvim-context|
+7. Sessions                                              |acp-nvim-sessions|
+8. Health and limitations                                  |acp-nvim-health|
 
 ===============================================================================
 1. INTRODUCTION                                      *acp-nvim-introduction*
@@ -18,7 +20,7 @@ messages, and presents concise harness session transcripts. Neovim 0.10 or
 newer is required. The current pre-release supports OpenCode and Codex.
 
 ===============================================================================
-2. SETUP                                                    *acp-nvim-setup*
+2. INSTALLATION AND AUTHENTICATION                  *acp-nvim-installation*
 
 Install and authenticate the selected harness before opening a session.
 acp.nvim inherits credentials from Neovim's environment and does not store
@@ -45,10 +47,16 @@ non-secret adapter setting before launching Neovim: >sh
 acp.nvim does not yet send ACP authenticate requests, so custom gateway and
 other interactive adapter authentication are unavailable.
 
+===============================================================================
+3. SETUP                              *acp-nvim-setup* *acp-nvim.setup()*
+
+Call `setup()` from your plugin-manager configuration. It validates and stores
+configuration, installs only the mappings you opt into, and does not start an
+agent process. Omitting `setup()` uses all defaults on the first command.
+
 OpenCode: >lua
   require("acp_nvim").setup({
     harness = "opencode",
-    model = "openai/gpt-5.5",
     session_policy = "reuse",
     permission_presentation = "auto",
   })
@@ -56,58 +64,190 @@ OpenCode: >lua
 Codex: >lua
   require("acp_nvim").setup({
     harness = "codex",
-    model = "gpt-5.5",
-    session_policy = "reuse",
-    permission_presentation = "auto",
   })
 <
-Available mapping fields are add_context, add_context_with_instruction,
-remove_context, open_context, and open_sessions. Each is false by default or
-accepts a mapping string. See README.md for the complete defaults.
+See |acp-nvim-options| for the complete defaults and |acp-nvim-mappings| for
+opt-in normal- and visual-mode mappings.
 
-Context and overall-instruction prompts use a multiline Snacks window. The
-default input.width is 80 columns and input.max_height is 0.8, meaning 80% of
-the available editor height. A max_height above 1 is interpreted as rows.
-<C-s> or :write submits; <C-c> or normal-mode q cancels.
+Context and overall-instruction prompts use a multiline Snacks window. See
+|acp-nvim-input| for sizing. `<C-s>` or `:write` submits; `<C-c>` or
+normal-mode `q` cancels.
 
 The presentation layer requires folke/snacks.nvim with its picker enabled.
 acp.nvim does not call Snacks.setup() or change the user's Snacks
-configuration. ui.context controls the context workbench dimensions,
-ui.transcript controls its position and dimensions, and ui.sessions controls
-the session picker dimensions.
+configuration. See |acp-nvim-ui| for workbench, transcript, and picker layout.
 
 ===============================================================================
-3. COMMANDS                                              *acp-nvim-commands*
+4. OPTIONS                                               *acp-nvim-options*
 
-:[range]AcpContextAdd             Add line context.
-:[range]AcpContextAddInstruction  Add context with a local instruction.
-:[range]AcpContextRemove          Remove intersecting context.
-:AcpContext                       Open the staging and instruction view.
-:AcpSessions                      Lazily connect and open the session picker.
+Options are passed to `require("acp_nvim").setup()`. See |acp-nvim-setup| for
+examples. Documented values and nested table shapes are validated before state
+changes. Snacks interprets outer `ui.*` widths and heights at most 1 as
+proportional; larger values are cells.
+
+harness                                                *acp-nvim-harness*
+        String, default "opencode". Selects a built-in launch definition:
+        "opencode" runs `opencode acp`; "codex" runs `codex-acp`. Custom
+        executable paths are not supported.
+
+model                                                    *acp-nvim-model*
+        String or nil, default nil. Requests this model through the model
+        configuration option advertised by the harness. OpenCode uses
+        `provider/model` identifiers. Sending fails if a model is configured
+        but the harness does not advertise a model option.
+
+session_policy                                  *acp-nvim-session_policy*
+        "reuse" or "new", default "reuse". Controls automatic send targets.
+        "reuse" keeps one reusable session per canonical workspace and queues
+        its messages FIFO. "new" creates a separate session for every automatic
+        send. The `S` action can explicitly target an existing session under
+        either policy.
+
+permission_presentation                  *acp-nvim-permission_presentation*
+        "auto" or "notify", default "auto". "auto" opens `vim.ui.select()` as
+        soon as a permission is requested. "notify" leaves the request pending
+        until `p` is pressed in that session's transcript.
+
+idle_timeout                                      *acp-nvim-idle_timeout*
+        Non-negative number in milliseconds, default 300000. Disconnect the
+        harness after this much time with no active or queued local work. Zero
+        disables idle disconnection. Neovim exit always stops the process.
+
+request_timeout                                *acp-nvim-request_timeout*
+        Positive number in milliseconds, default 30000. Timeout applied to ACP
+        JSON-RPC requests.
+
+                                                        *acp-nvim-input*
+input.width                                      *acp-nvim-input.width*
+        Positive integer, default 80. Requested width in columns for local and
+        overall instruction prompts, capped by the available editor width.
+
+input.max_height                            *acp-nvim-input.max_height*
+        Positive number, default 0.8. Maximum prompt height. Values at most 1
+        are a fraction of available lines; larger values are a row limit. The
+        prompt grows with wrapped content up to this maximum.
+
+                                                           *acp-nvim-ui*
+ui.context.width                          *acp-nvim-ui.context.width*
+        Positive number, default 0.9. Width of the context workbench.
+
+ui.context.height                        *acp-nvim-ui.context.height*
+        Positive number, default 0.85. Height of the context workbench.
+
+ui.context.list_width                *acp-nvim-ui.context.list_width*
+        Number strictly between 0 and 1, default 0.35. Fraction of the upper
+        workbench row assigned to the context list; the preview uses the rest.
+
+ui.context.instruction_height  *acp-nvim-ui.context.instruction_height*
+        Number strictly between 0 and 1, default 0.28. Fraction of the
+        workbench height assigned to the overall-instruction pane.
+
+ui.transcript.position                *acp-nvim-ui.transcript.position*
+        "float", "left", "right", "top", or "bottom"; default "right".
+        Controls where a session transcript opens.
+
+ui.transcript.width                      *acp-nvim-ui.transcript.width*
+        Positive number, default 0.45. Transcript width.
+
+ui.transcript.height                    *acp-nvim-ui.transcript.height*
+        Positive number, default 0.8. Transcript height.
+
+ui.sessions.width                          *acp-nvim-ui.sessions.width*
+        Positive number, default 0.9. Width of the session picker.
+
+ui.sessions.height                        *acp-nvim-ui.sessions.height*
+        Positive number, default 0.8. Height of the session picker.
+
+                                                     *acp-nvim-mappings*
+Mapping options accept false or a non-empty string and default to false. A
+string creates global normal- and visual-mode mappings. Add/remove actions use
+the cursor line in normal mode and the selected lines in visual mode. Repeated
+`setup()` calls remove mappings installed by the preceding setup.
+
+mappings.add_context                  *acp-nvim-mappings.add_context*
+        Add context like |:AcpContextAdd|.
+
+mappings.add_context_with_instruction
+                              *acp-nvim-mappings.add_context_with_instruction*
+        Add context like |:AcpContextAddInstruction|.
+
+mappings.remove_context            *acp-nvim-mappings.remove_context*
+        Remove context like |:AcpContextRemove|.
+
+mappings.open_context                *acp-nvim-mappings.open_context*
+        Open the workbench like |:AcpContext|.
+
+mappings.open_sessions              *acp-nvim-mappings.open_sessions*
+        Open the session picker like |:AcpSessions|.
 
 ===============================================================================
-4. CONTEXT VIEW                                          *acp-nvim-context*
+5. COMMANDS                                              *acp-nvim-commands*
 
-x       Toggle staging for the context under the cursor.
-a/u     Stage all or unstage all.
-d       Remove the context under the cursor.
-J/K     Move the context down or up.
-e       Focus the overall-instruction pane.
-<CR>    Open the source range.
-s       Send the staged context.
-S       Choose a workspace session and send the staged context.
+                                                        *:AcpContextAdd*
+:[range]AcpContextAdd
+        Add the linewise [range] in the current file-backed buffer to the
+        context workspace. Without [range], add the cursor line. The new
+        context starts unstaged and follows buffer edits with an extmark. This
+        command does not start an agent process.
+
+                                             *:AcpContextAddInstruction*
+:[range]AcpContextAddInstruction
+        Prompt for a local instruction, then add it with the linewise [range].
+        Without [range], use the cursor line. Cancelling the prompt adds
+        nothing. The instruction is included beside this context when it is
+        staged and sent. This command requires a file-backed buffer.
+
+                                                     *:AcpContextRemove*
+:[range]AcpContextRemove
+        Remove every collected context in the current buffer that intersects
+        [range]. Without [range], use the cursor line. A notification is shown
+        when no context intersects the range.
+
+                                                           *:AcpContext*
+:AcpContext
+        Open the context workbench described in |acp-nvim-context|. Opening the
+        workbench does not connect to the agent. The first send connects
+        lazily.
+
+                                                          *:AcpSessions*
+:AcpSessions
+        Connect lazily and open the harness-wide session picker described in
+        |acp-nvim-sessions|. Discovery and history loading remain gated by the
+        capabilities advertised by the selected harness.
+
+===============================================================================
+6. CONTEXT VIEW                                          *acp-nvim-context*
+
+CONTEXT LIST KEYS                               *acp-nvim-context-list-keys*
+
+`x`             Toggle staging for the context under the cursor.
+`a` / `u`       Stage all / unstage all contexts.
+`d`             Remove the context under the cursor.
+`J` / `K`       Move the context down / up.
+`e`             Focus the overall-instruction pane.
+`<CR>`          Close the workbench and open the source range.
+`s`             Send staged context under |acp-nvim-session_policy|.
+`S`             Choose a matching workspace session, then send.
+`q`             Close the workbench and retain the draft.
+
+INSTRUCTION PANE KEYS                     *acp-nvim-context-instruction-keys*
+
+`<C-s>`         Send staged context (normal and insert mode).
+`s`             Send staged context (normal mode).
+`S`             Choose a matching workspace session, then send (normal mode).
+`q`             Close and retain the draft (normal mode).
+`:write`        Send staged context.
+
+Press `q` in the source-preview pane to close the complete workbench.
 
 The context workbench contains separate context-list, source-preview, and
-overall-instruction panes. Sending freezes staged source and diagnostics
-reported on each context's first line.
-Context is removed only after enqueue succeeds. [ ] is unstaged and [x] is
-staged. Press e from the list to focus the instruction pane. <C-s> or :write
-from that pane sends under session_policy; normal-mode S first chooses an
-existing session for the context workspace. Cancelling that picker retains the
-draft and staged context. Normal-mode q closes while retaining the draft.
-Sending with a blank instruction opens the focused multiline input instead of
-failing.
+overall-instruction panes. `[ ]` is unstaged and `[x]` is staged. Sending
+freezes staged source plus diagnostics reported on each context's first line.
+Staged context is removed only after enqueue succeeds; cancellation or failure
+retains it and the draft. Sending with a blank instruction opens the focused
+multiline input instead of failing.
 
+                                                        *acp-nvim-highlights*
 Views link AcpNvimTitle, AcpNvimHelp, AcpNvimMarker, AcpNvimSource,
 AcpNvimStaged, AcpNvimUnstaged, AcpNvimCode, AcpNvimUser, AcpNvimAgent,
 AcpNvimStatus, AcpNvimActive, and AcpNvimError to standard colorscheme groups.
@@ -115,11 +255,11 @@ Source code itself is not recolored; source signs and virtual labels use these
 groups.
 
 ===============================================================================
-5. SESSIONS                                              *acp-nvim-sessions*
+7. SESSIONS                                              *acp-nvim-sessions*
 
-The reuse policy runs messages FIFO in one project session. The new policy
-creates a session for each message. Processes start lazily and disconnect after
-five idle minutes by default or when Neovim exits.
+Automatic session selection is controlled by |acp-nvim-session_policy|.
+Processes start lazily and disconnect according to |acp-nvim-idle_timeout| or
+when Neovim exits.
 
 One harness connection may contain sessions for several workspaces. Reuse is
 keyed by canonical workspace, resolved when context is frozen. Dashboard
@@ -128,12 +268,16 @@ historical session with that workspace rather than the current editor
 directory.
 
 Session transcripts show messages, plans, current activity, failures, tool
-count, permissions, and harness-provided diffs. Press c to cancel an active
-prompt, q to cancel the next queued message, and p to answer a pending
-notification-mode permission.
+count, permissions, and harness-provided diffs.
+
+SESSION TRANSCRIPT KEYS                    *acp-nvim-session-transcript-keys*
+
+`c`             Cancel the active prompt.
+`q`             Cancel the next queued message without closing the transcript.
+`p`             Answer a pending notification-mode permission.
 
 The Snacks session picker previews attached transcripts, refreshes live status,
-and uses <CR> to open or load a session.
+and uses `<CR>` to open or load a session.
 
 From the context list or instruction pane, normal-mode S opens a send-target
 picker containing only sessions whose canonical workspace matches the staged
@@ -160,11 +304,15 @@ session/load with idempotent transcript replay. Unsupported continuity fails
 explicitly instead of silently replacing the session.
 
 ===============================================================================
-6. HEALTH AND LIMITATIONS                                  *acp-nvim-health*
+8. HEALTH AND LIMITATIONS                                  *acp-nvim-health*
+                                                        *acp-nvim-checkhealth*
 
 Run: >vim
   :checkhealth acp_nvim
 <
+The health check verifies the Neovim version, selected harness executable, and
+Snacks presentation dependency. It does not validate provider credentials.
+
 Context is currently linewise and memory-only. Claude Code, persistence,
 custom executable paths, inferred Git diffs, review decisions, and rollback are
 not included. See README.md for security notes and all current limitations.
