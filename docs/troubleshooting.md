@@ -33,8 +33,8 @@ model.
 ### `context requires a file-backed buffer`
 
 Context can only be captured from a buffer with a file path. Save a new buffer
-to a file, then add the range again. Generated, help, and unnamed buffers are
-not valid source context.
+to a file, then add the range again. Unnamed buffers are not valid source
+context.
 
 ### `no contexts are staged`
 

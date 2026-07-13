@@ -35,6 +35,11 @@ jobs:
             echo "Expected a stable tag in the form vMAJOR.MINOR.PATCH: ${RELEASE_TAG}" >&2
             exit 1
           fi
+          CLIENT_VERSION="$(sed -n 's/.*clientInfo = .*version = "\([^"]*\)".*/\1/p' lua/acp_nvim/protocol/client.lua)"
+          if [[ "${RELEASE_TAG}" != "v${CLIENT_VERSION}" ]]; then
+            echo "Release tag ${RELEASE_TAG} does not match clientInfo.version ${CLIENT_VERSION}" >&2
+            exit 1
+          fi
           if ! git merge-base --is-ancestor "${GITHUB_SHA}" origin/main; then
             echo "Release tag must point to a commit on main: ${GITHUB_SHA}" >&2
             exit 1

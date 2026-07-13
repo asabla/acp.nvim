@@ -456,8 +456,8 @@ See [product behavior and scope](docs/product.md),
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for development, testing, documentation,
-and pull request expectations. Maintainers can follow the validated tag and
-GitHub Release process in [RELEASING.md](RELEASING.md).
+and pull request expectations. Maintainers can follow the documented tag and
+automated GitHub Release process in [RELEASING.md](RELEASING.md).
 
 ## License
 

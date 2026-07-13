@@ -1,7 +1,7 @@
 # Releasing acp.nvim
 
-This checklist is for maintainers. acp.nvim currently publishes source tags and
-GitHub Releases; there is no compiled artifact or package-registry release.
+This checklist is for maintainers. The release process publishes source tags
+and GitHub Releases; there is no compiled artifact or package-registry release.
 
 ## Version policy
 
@@ -49,9 +49,10 @@ git push origin vMAJOR.MINOR.PATCH
 ```
 
 Pushing the tag starts `.github/workflows/release.yml`. The workflow validates
-the tag, reruns the test suite on the minimum and current stable Neovim
-versions, and creates a GitHub Release with generated notes. It will not create
-a release when validation fails.
+the tag and protocol client version, reruns the test suite on the oldest
+supported Neovim release series and the current stable version, and creates a
+GitHub Release with generated notes. It will not create a release when
+validation fails.
 
 After the workflow succeeds:
 
