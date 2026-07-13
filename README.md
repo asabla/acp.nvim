@@ -1,13 +1,31 @@
 # acp.nvim
 
-`acp.nvim` is a Neovim-native client for coding harnesses that implement the
-[Agent Client Protocol](https://agentclientprotocol.com/). Collect code ranges,
-stage the ranges relevant to your next instruction, send an immutable message,
-and follow the harness session in a concise transcript.
+`acp.nvim` turns selected code ranges into staged instructions for coding agents.
+Collect related ranges across files in one workspace, attach local notes, choose
+what belongs in the next message, and follow the resulting agent session without
+turning Neovim into a general-purpose chat client.
+
+It communicates with coding agents through the
+[Agent Client Protocol](https://agentclientprotocol.com/) (ACP).
 
 > [!NOTE]
 > acp.nvim is pre-release software. The documented workflow is implemented and
 > tested, but the public API may still change before the first stable release.
+
+## Features
+
+- **Staged code context:** collect line ranges, attach per-range instructions,
+  reorder them, and stage only the evidence needed for the next message.
+- **Immutable queued work:** each send freezes the selected source and captured
+  diagnostics before entering a session's FIFO queue.
+- **Reusable or isolated sessions:** reuse one workspace session, create a new
+  session per message, or explicitly target a compatible existing session.
+- **Concise transcripts:** follow agent messages, plans, current activity,
+  failures, permissions, tool counts, and harness-provided diffs.
+- **Editor-safe file updates:** refresh clean buffers and make unsaved-buffer
+  reconciliation an explicit keep, merge, or reload decision.
+- **Capability-driven ACP support:** session discovery, loading, and resumption
+  are enabled only when the selected harness advertises them.
 
 ## Requirements
 
@@ -17,10 +35,10 @@ and follow the harness session in a concise transcript.
 - Git is optional. It is used only to attempt a three-way merge when a harness
   changes a file whose buffer has unsaved edits.
 
-## Installation
+## Quick start
 
-Install the plugin with your normal Neovim package manager. The presentation
-layer uses [snacks.nvim](https://github.com/folke/snacks.nvim). For `lazy.nvim`:
+Install the plugin with your normal Neovim package manager. This `lazy.nvim`
+spec selects OpenCode and opts into a small set of example mappings:
 
 ```lua
 {
@@ -32,65 +50,71 @@ layer uses [snacks.nvim](https://github.com/folke/snacks.nvim). For `lazy.nvim`:
     },
   },
   config = function()
-    require("acp_nvim").setup()
+    require("acp_nvim").setup({
+      harness = "opencode",
+      mappings = {
+        add_context = "<leader>aa",
+        add_context_with_instruction = "<leader>ai",
+        remove_context = "<leader>ad",
+        open_context = "<leader>ac",
+        open_sessions = "<leader>as",
+      },
+    })
   end,
 }
 ```
 
-The selected harness executable must be on `$PATH`:
+Before opening a session, make sure the selected harness executable is on
+`$PATH`:
 
-- OpenCode uses its native `opencode acp` command.
-- Codex uses the official `codex-acp` adapter executable.
+- `harness = "opencode"` uses the native `opencode acp` command from
+  [OpenCode](https://opencode.ai/docs/acp/).
+- `harness = "codex"` uses the official
+  [`codex-acp`](https://github.com/agentclientprotocol/codex-acp) adapter.
 
-Run `:checkhealth acp_nvim` to verify Neovim and the selected executable.
-Harness processes are not started by `setup()`. acp.nvim does not call
-`Snacks.setup()` or change the user's Snacks configuration. The presentation
-layer is tested with Snacks 2.31.0. Run `:help acp-nvim` for the concise in-editor
-reference.
+Restart Neovim and verify the Neovim version, Snacks dependency, and selected
+harness executable:
+
+```vim
+:checkhealth acp_nvim
+```
+
+### Try it
+
+1. Open a file, visually select one or more lines, and press `<leader>aa` or run
+   `:'<,'>AcpContextAdd`.
+2. Run `:AcpContext` or press `<leader>ac` to open the workbench.
+3. Press `a` to stage all collected context, then `e` to focus the overall
+   instruction pane.
+4. Write the task and press `<C-s>`. The staged context is frozen and enqueued;
+   the target session transcript opens automatically.
+
+No harness process starts during `setup()` or context collection. The first
+send or `:AcpSessions` visit connects lazily. Run `:help acp-nvim` for the
+in-editor reference.
 
 ## Configuration
 
-OpenCode example:
-
-```lua
-require("acp_nvim").setup({
-  harness = "opencode",
-  model = "openai/gpt-5.5",
-  session_policy = "reuse",
-  permission_presentation = "auto",
-  mappings = {
-    add_context = "<leader>aa",
-    add_context_with_instruction = "<leader>ai",
-    remove_context = "<leader>ad",
-    open_context = "<leader>ac",
-    open_sessions = "<leader>as",
-  },
-})
-```
-
-Codex example:
+The `harness` option selects a built-in agent launch definition. The quick start
+shows the default `opencode` harness. To use Codex, change the harness:
 
 ```lua
 require("acp_nvim").setup({
   harness = "codex",
-  model = "gpt-5.5",
-  session_policy = "reuse",
-  permission_presentation = "auto",
-  mappings = {
-    add_context = "<leader>aa",
-    add_context_with_instruction = "<leader>ai",
-    remove_context = "<leader>ad",
-    open_context = "<leader>ac",
-    open_sessions = "<leader>as",
-  },
 })
 ```
 
-`model` is a first-class option. It is applied through the model configuration
-option advertised by ACP when a session is created. Sending fails clearly if a
-model was configured but the harness does not advertise such an option.
+The optional `model` setting accepts an identifier supported by the selected
+harness; OpenCode identifiers use its `provider/model` form. The setting is
+applied through the model configuration option advertised by ACP when a session
+is created. Sending fails clearly if a model was configured but the harness
+does not advertise such an option.
 
-Defaults:
+acp.nvim does not call `Snacks.setup()` or modify the user's Snacks
+configuration. Its presentation layer is tested with Snacks 2.31.0.
+
+<details>
+<summary>Default configuration</summary>
 
 ```lua
 {
@@ -131,6 +155,8 @@ Defaults:
 }
 ```
 
+</details>
+
 Mappings are opt-in and work in normal and visual mode. A normal-mode context
 captures the cursor line; a visual-mode context captures the selected lines.
 
@@ -141,7 +167,11 @@ or `q` in normal mode to cancel. The defaults are 80 columns and 80% of the
 available editor height. Set `max_height` above `1` to use an exact row limit
 instead of a fraction.
 
-## Workflow
+## Detailed workflow
+
+The quick start stages and sends one range. The full workbench also supports
+multiple ranges, per-range instructions, selective staging, and explicit
+session targeting:
 
 1. Run `:AcpContextAdd` over a range, or use the configured mapping.
 2. Add another range with `:AcpContextAddInstruction` and enter its local note.
@@ -206,9 +236,9 @@ generated views use highlight groups linked to standard colorscheme groups:
 
 The transcript emphasizes user and agent messages, the current operation,
 plans, failed tools, permission attention, and the total tool-call count when no
-tool is active.
-Raw tool inputs, outputs, and reasoning are not rendered. Harness-provided
-structured file changes appear as unified diffs under `Changes`.
+tool is active. Raw tool inputs, outputs, and reasoning are not rendered.
+Harness-provided structured file changes appear as unified diffs under
+`Changes`.
 
 Press `c` to cancel the active prompt, `q` to cancel the next queued message,
 and `p` to answer a pending permission when
