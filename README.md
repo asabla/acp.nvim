@@ -24,8 +24,9 @@ contact a model provider. [View the static frame](docs/assets/demo.png).*
 
 - **Staged code context:** collect line ranges, attach per-range instructions,
   reorder them, and stage only the evidence needed for the next message.
-- **Immutable queued work:** each send freezes the selected source and captured
-  diagnostics before entering a session's FIFO queue.
+- **Immutable queued work:** each send freezes the selected source and
+  diagnostics overlapping any staged line before entering a session's FIFO
+  queue.
 - **Reusable or isolated sessions:** reuse one workspace session, create a new
   session per message, or explicitly target a compatible existing session.
 - **Concise transcripts:** follow agent messages, plans, current activity,
@@ -445,8 +446,7 @@ steps described there, after removing source code and credentials.
 ## Current limitations
 
 - Context capture is linewise; exact visual columns are not retained.
-- Tree-sitter symbols are not yet included. Diagnostics are currently collected
-  only from the first line of each staged context.
+- Tree-sitter symbols are not yet included.
 - Claude Code, custom harness paths, persistence, parallel worktrees, chat UI,
   accept/needs-changes state, rollback, and inferred Git diffs are out of scope.
 - File diffs and automatic buffer reconciliation require structured diff content

@@ -138,23 +138,36 @@ function Store:snapshot(item)
   }
 end
 
+local function range_diagnostics(cache, buf, first, last)
+  if not cache[buf] then
+    cache[buf] = vim.diagnostic.get(buf)
+    table.sort(cache[buf], function(a, b)
+      if a.lnum ~= b.lnum then return a.lnum < b.lnum end
+      return a.col < b.col
+    end)
+  end
+  local messages = {}
+  for _, diagnostic in ipairs(cache[buf]) do
+    if diagnostic.lnum >= last then break end
+    -- Diagnostics are zero-based and end just before the reported end column.
+    local finish = diagnostic.end_lnum or diagnostic.lnum
+    if finish > diagnostic.lnum and diagnostic.end_col == 0 then finish = finish - 1 end
+    if finish >= first - 1 then messages[#messages + 1] = diagnostic.message end
+  end
+  return messages
+end
+
 function Store:freeze_staged()
-  local frozen = {}
+  local frozen, diagnostics = {}, {}
   for _, item in ipairs(self.items) do
     if item.staged then
       local snapshot, err = self:snapshot(item)
       if not snapshot then return nil, err end
       local first, last, text = snapshot.start_line, snapshot.end_line, snapshot.text
-      local diagnostics = {}
-      if vim.api.nvim_buf_is_valid(item.buf) then
-        for _, diagnostic in ipairs(vim.diagnostic.get(item.buf, { lnum = first - 1 })) do
-          if diagnostic.lnum + 1 <= last then diagnostics[#diagnostics + 1] = diagnostic.message end
-        end
-      end
       frozen[#frozen + 1] = {
         id = item.id, path = item.path, start_line = first, end_line = last,
         text = text, hash = vim.fn.sha256(text), instruction = item.instruction,
-        diagnostics = diagnostics,
+        diagnostics = range_diagnostics(diagnostics, item.buf, first, last),
       }
     end
   end

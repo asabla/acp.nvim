@@ -268,6 +268,28 @@ test("contexts can be removed from an intersecting source range", function()
   vim.api.nvim_buf_delete(buf, { force = true })
 end)
 
+test("frozen diagnostics intersect the entire staged range and respect exclusive ends", function()
+  local store = require("acp_nvim.context.store").new()
+  local buf = vim.api.nvim_create_buf(true, false)
+  vim.api.nvim_buf_set_name(buf, vim.fn.tempname())
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "before", "one", "two", "three", "after" })
+  assert(store:add(buf, 2, 4)); assert(store:add(buf, 5, 5)); store:stage_all(true)
+  local ns = vim.api.nvim_create_namespace("acp-test-diagnostics")
+  vim.diagnostic.set(ns, buf, {
+    { lnum = 0, col = 0, end_lnum = 1, end_col = 0, message = "ends before" },
+    { lnum = 0, col = 1, end_lnum = 1, end_col = 1, message = "overlaps" },
+    { lnum = 1, col = 0, message = "first" },
+    { lnum = 2, col = 0, message = "middle" },
+    { lnum = 3, col = 0, end_lnum = 4, end_col = 1, message = "spans both" },
+    { lnum = 4, col = 0, message = "after" },
+  })
+  local frozen = assert(store:freeze_staged())
+  vim.diagnostic.reset(ns, buf)
+  vim.api.nvim_buf_delete(buf, { force = true })
+  equal(frozen[1].diagnostics, { "overlaps", "first", "middle", "spans both" })
+  equal(frozen[2].diagnostics, { "spans both", "after" })
+end)
+
 test("prompt construction includes local instructions and diagnostics", function()
   local prompt = assert(require("acp_nvim.context.prompt").build("Refactor", {{
     path = "/tmp/main.lua", start_line = 2, end_line = 3, text = "x\ny",

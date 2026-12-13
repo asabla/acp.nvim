@@ -106,7 +106,7 @@ local instruction, staged flag, changedtick at collection
 
 The extmark is live editor state and tracks the line range while the buffer is
 loaded. Sending snapshots the current range, source text, source hash, local
-instruction, and diagnostics reported on the range's first line into a separate
+instruction, and diagnostics overlapping the range into a separate
 frozen-context record.
 
 ### Queued message

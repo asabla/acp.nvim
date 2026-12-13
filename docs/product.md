@@ -32,7 +32,7 @@ A context is evidence for a future message, not an edit boundary. It contains:
 - a file-backed buffer path and a live line range tracked by an extmark;
 - source text captured from the current buffer when sending begins;
 - an optional local instruction;
-- Neovim diagnostics reported on the context's first line when sending begins.
+- Neovim diagnostics that overlap the selected lines when sending begins.
 
 Context capture is linewise. In normal mode it captures the cursor line; in
 visual mode it captures the selected lines. Contexts remain visible in loaded

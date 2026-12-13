@@ -242,7 +242,7 @@ Press `q` in the source-preview pane to close the complete workbench.
 
 The context workbench contains separate context-list, source-preview, and
 overall-instruction panes. `[ ]` is unstaged and `[x]` is staged. Sending
-freezes staged source plus diagnostics reported on each context's first line.
+freezes staged source and diagnostics that overlap any line in each range.
 Staged context is removed only after enqueue succeeds; cancellation or failure
 retains it and the draft. Sending with a blank instruction opens the focused
 multiline input instead of failing.
