@@ -1102,6 +1102,77 @@ test("notification permission policy waits for an explicit session action", func
   app._reset()
 end)
 
+test("permission notifications queue per session, refresh the transcript and cancel outstanding replies", function()
+  local app = require("acp_nvim").setup({ idle_timeout = 0, permission_presentation = "notify" })
+  local state, replies, choices = app._state, {}, {}
+  local manager = state.manager
+  local options
+  manager.client_factory = function(opts)
+    options = opts
+    return {
+      start = function(self, cb) self.state = "ready"; cb(); return true end,
+      notify = function(_, method) equal(method, "session/cancel"); return true end,
+      stop = function() end,
+    }
+  end
+  manager:connect()
+  manager.sessions.a = { id = "a", status = "running", connection_state = "attached", queue = {},
+    transcript = require("acp_nvim.sessions.transcript").new() }
+  local buf = assert(require("acp_nvim.ui.session").open(state, "a"))
+  local function displayed(text)
+    return table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false)):find(text, 1, true)
+  end
+  local function ask(session, id)
+    options.on_permission({ sessionId = session, options = { { optionId = id } } }, function(value)
+      replies[#replies + 1] = { id, value.outcome.optionId or value.outcome.outcome }
+    end)
+  end
+  local original = vim.ui.select
+  vim.ui.select = function(items, _, cb) choices[#choices + 1] = function() cb(items[1]) end end
+  ask("a", "first"); ask("b", "other"); ask("a", "second")
+  local respond = vim.fn.maparg("p", "n", false, true).callback
+  respond(); respond()
+  local visible = vim.wait(200, function() return displayed("2 pending") end)
+  choices[1](); choices[1]()
+  respond(); ask("a", "third")
+  vim.fn.maparg("c", "n", false, true).callback()
+  choices[#choices]()
+  ask("a", "late")
+  state.present_permission("b")
+  choices[#choices]()
+  vim.ui.select = original
+  truthy(visible); equal(#choices, 3)
+  equal(replies, { { "first", "first" }, { "second", "cancelled" }, { "third", "cancelled" },
+    { "late", "cancelled" }, { "other", "other" } })
+  wait_for(function() return not displayed("Permission required") end)
+  app._reset()
+end)
+
+test("automatic permission selectors serialize, dismiss individually and expire on disconnect", function()
+  local app = require("acp_nvim").setup({ idle_timeout = 0 })
+  local state, replies, choices = app._state, {}, {}
+  local original = vim.ui.select
+  vim.ui.select = function(items, opts, cb)
+    choices[#choices + 1] = { id = items[1].optionId, prompt = opts.prompt, answer = cb }
+  end
+  for _, id in ipairs({ "one", "two", "three" }) do
+    state.manager.on_permission({ sessionId = "test", toolCall = { title = "Read file" }, options = { { optionId = id } } },
+      function(value) replies[#replies + 1] = value.outcome.outcome end)
+  end
+  vim.wait(200, function() return #choices > 0 end)
+  local first_count = #choices
+  choices[1].answer(nil)
+  vim.wait(200, function() return #choices > 1 end)
+  state.manager:stop()
+  choices[2].answer({ optionId = "two" })
+  vim.ui.select = original
+  equal(first_count, 1); equal(#choices, 2)
+  equal(choices[1].id, "one"); equal(choices[2].id, "two")
+  truthy(choices[1].prompt:find("test", 1, true)); truthy(choices[1].prompt:find("Read file", 1, true))
+  equal(replies, { "cancelled" }); equal(state.permissions.test, nil)
+  app._reset()
+end)
+
 test("setup reload handles an existing named context buffer and replaces mappings", function()
   local app = require("acp_nvim")
   local legacy = vim.api.nvim_create_buf(false, true)

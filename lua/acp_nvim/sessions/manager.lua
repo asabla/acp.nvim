@@ -14,6 +14,7 @@ function Manager.new(config, opts)
     client = nil, connecting = false, waiters = {}, sessions = {}, order = {}, reuse = {}, creating = {},
     discovered = {}, discovered_by_workspace = {}, discovery = {}, next_message_id = 1,
     on_change = opts.on_change, on_permission = opts.on_permission, on_diff = opts.on_diff, idle_timer = nil,
+    clear_permissions = opts.clear_permissions,
   }, Manager)
 end
 
@@ -24,6 +25,7 @@ function Manager:_touch()
 end
 
 function Manager:_detach_all(reason)
+  if self.clear_permissions then self.clear_permissions() end
   local creating = self.creating
   self.creating = {}
   for _, waiters in pairs(creating) do
@@ -66,13 +68,18 @@ function Manager:_ensure_client(callback)
   if self.connecting then return end
   self.connecting = true
   local definition = assert(Harnesses.get(self.config.harness))
+  local client
   local options = {
     command = definition.command, cwd = self.process_cwd, timeout = self.config.request_timeout,
-    on_update = function(params) self:_update(params) end,
+    on_update = function(params) if client == self.client then self:_update(params) end end,
     on_permission = function(params, reply)
-      if self.on_permission then self.on_permission(params, reply) else reply({ outcome = { outcome = "cancelled" } }) end
+      local session = self.sessions[params.sessionId]
+      if client == self.client and self.on_permission and not (session and session.cancelling) then
+        self.on_permission(params, reply, session and session.cwd)
+      else reply({ outcome = { outcome = "cancelled" } }) end
     end,
     on_state = function(state)
+      if client ~= self.client then return end
       if state == "disconnected" or state == "failed" then
         self:_detach_all(("harness connection became %s while reconnecting"):format(state))
       else
@@ -80,7 +87,8 @@ function Manager:_ensure_client(callback)
       end
     end,
   }
-  self.client = self.client_factory and self.client_factory(options) or Client.new(options)
+  client = self.client_factory and self.client_factory(options) or Client.new(options)
+  self.client = client
   local ok, immediate_error = self.client:start(function(err)
     self.connecting = false
     local waiters = self.waiters; self.waiters = {}
@@ -169,6 +177,8 @@ function Manager:_dispatch(session)
     sessionId = session.id, prompt = { { type = "text", text = message.prompt } },
   }, function(err, result)
     message.error, message.result = err and err.message or nil, result
+    if self.clear_permissions then self.clear_permissions(session.id) end
+    session.cancelling = nil
     session.status = err and "failed" or "idle"; session.active = nil; self:_changed()
     if session.connection_state == "attached" then self:_dispatch(session) end
     self:_schedule_idle()
@@ -344,7 +354,12 @@ function Manager:cancel(session_id)
   if not session then return nil, "unknown session" end
   if session.connection_state ~= "attached" then return nil, "session is detached" end
   if session.status ~= "running" then return nil, "session is not running" end
-  return self.client:notify("session/cancel", { sessionId = session_id })
+  local ok, err = self.client:notify("session/cancel", { sessionId = session_id })
+  if ok then
+    session.cancelling = true
+    if self.clear_permissions then self.clear_permissions(session_id) end
+  end
+  return ok, err
 end
 
 function Manager:cancel_queued(session_id, message_id)

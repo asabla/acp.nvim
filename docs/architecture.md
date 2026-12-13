@@ -63,6 +63,9 @@ transport/jsonrpc
 protocol/client
   initialize, negotiated capabilities, session methods, permission routing
 
+permissions
+  pending requests, serialized selectors, per-session counts and cancellation
+
 context/store
   ephemeral contexts, staging, ordering, removal, source annotations
 

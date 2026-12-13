@@ -21,7 +21,8 @@ function M.lines(state, session_id)
     for _, entry in ipairs(session.transcript.plan) do lines[#lines + 1] = ("- [%s] %s"):format(entry.status or "pending", entry.content or entry.title or "") end
     lines[#lines + 1] = ""
   end
-  if state.permissions and state.permissions[session_id] then lines[#lines + 1] = "Permission required — press p to respond" end
+  local count = state.permissions and state.permissions[session_id]
+  if count then lines[#lines + 1] = ("Permission required (%d pending) — press p to respond"):format(count) end
   local activity = session.transcript:activity()
   if activity then lines[#lines + 1] = "Currently: " .. activity
   elseif session.transcript.tool_count > 0 then lines[#lines + 1] = ("Tool calls: %d"):format(session.transcript.tool_count) end

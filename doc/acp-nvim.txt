@@ -105,9 +105,10 @@ session_policy                                  *acp-nvim-session_policy*
         either policy.
 
 permission_presentation                  *acp-nvim-permission_presentation*
-        "auto" or "notify", default "auto". "auto" opens `vim.ui.select()` as
-        soon as a permission is requested. "notify" leaves the request pending
-        until `p` is pressed in that session's transcript.
+        "auto" or "notify", default "auto". "auto" opens one selector at a
+        time in arrival order. With "notify", press `p` for each request in
+        the session transcript. Dismissing a selector cancels one request.
+        Cancelling the turn cancels all pending requests for that session.
 
 idle_timeout                                      *acp-nvim-idle_timeout*
         Non-negative number in milliseconds, default 300000. Disconnect the
@@ -285,7 +286,7 @@ SESSION TRANSCRIPT KEYS                    *acp-nvim-session-transcript-keys*
 
 `c`             Cancel the active prompt.
 `q`             Cancel the next queued message without closing the transcript.
-`p`             Answer a pending notification-mode permission.
+`p`             Answer the oldest pending permission in this session.
 
 The Snacks session picker previews attached transcripts, refreshes live status,
 and uses `<CR>` to open or load a session.

@@ -356,11 +356,12 @@ supplied by the harness.
 
 ### Permissions
 
-With `permission_presentation = "auto"`, a focused `vim.ui.select()` prompt
-opens as soon as the harness requests permission. With `"notify"`, Neovim shows
-a notification and the request remains available through `p` in that session's
-transcript. Decisions use only the choices supplied by the harness and are not
-persisted by acp.nvim.
+With `permission_presentation = "auto"`, permission requests open one at a
+time in arrival order. With `"notify"`, press `p` in the session transcript
+for each pending request. The transcript shows how many are waiting.
+Dismissing a selector cancels that request. Cancelling the turn with `c`
+cancels all outstanding requests for that session. Decisions use only the
+choices supplied by the harness and are never saved.
 
 The Snacks session picker uses ACP `session/list` only when the harness
 advertises it and loads selected history only when `loadSession` is supported.

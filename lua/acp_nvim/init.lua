@@ -50,34 +50,20 @@ function M.setup(opts)
     instruction = "",
     session_bufs = {},
     session_views = {},
-    permissions = {},
     reconciled = {},
   }
-  state.present_permission = function(session_id)
-    local pending = state.permissions[session_id]
-    if not pending then return vim.notify("acp.nvim: this session has no pending permission", vim.log.levels.INFO) end
-    local params, reply = pending.params, pending.reply
-    vim.ui.select(params.options or {}, {
-      prompt = params.toolCall and params.toolCall.title or "ACP permission",
-      format_item = function(item) return item.name or item.kind or item.optionId end,
-    }, function(choice)
-      state.permissions[session_id] = nil
-      if choice then reply({ outcome = { outcome = "selected", optionId = choice.optionId } })
-      else reply({ outcome = { outcome = "cancelled" } }) end
+  local function refresh()
+    vim.schedule(function()
+      for id in pairs(state.session_bufs) do require("acp_nvim.ui.session").render(state, id) end
+      require("acp_nvim.ui.dashboard").render(state)
     end)
   end
+  local permissions = require("acp_nvim.permissions").new(config, refresh)
+  state.permissions, state.present_permission = permissions.counts, permissions.present
   state.manager = Manager.new(config, {
-    on_change = function()
-      vim.schedule(function()
-        for id in pairs(state.session_bufs) do require("acp_nvim.ui.session").render(state, id) end
-        require("acp_nvim.ui.dashboard").render(state)
-      end)
-    end,
-    on_permission = function(params, reply)
-      state.permissions[params.sessionId] = { params = params, reply = reply }
-      if config.permission_presentation == "auto" then vim.schedule(function() state.present_permission(params.sessionId) end)
-      else vim.notify("ACP session " .. tostring(params.sessionId) .. " is waiting for permission; press p in its transcript") end
-    end,
+    on_change = refresh,
+    on_permission = permissions.push,
+    clear_permissions = permissions.clear,
     on_diff = function(diff)
       require("acp_nvim.buffers.reconcile").reconcile(diff, state.reconciled)
     end,
