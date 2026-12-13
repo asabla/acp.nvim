@@ -44,6 +44,18 @@ reusable_event = function(transcript, event_type, text)
   end
 end
 
+local function token_count(value)
+  return type(value) == "number" and value >= 0 and value % 1 == 0
+end
+
+function Transcript:set_usage(usage)
+  self.tokens = nil
+  if type(usage) == "table" and token_count(usage.inputTokens) and token_count(usage.outputTokens)
+      and token_count(usage.totalTokens) then
+    self.tokens = { input = usage.inputTokens, output = usage.outputTokens, total = usage.totalTokens }
+  end
+end
+
 function Transcript:update(payload)
   local update = payload.update or payload
   local kind = update.sessionUpdate or update.type
@@ -89,6 +101,10 @@ function Transcript:update(payload)
     end
   elseif kind == "plan" then
     self.plan = update.entries or update.plan or {}
+  elseif kind == "usage_update" then
+    if token_count(update.used) and token_count(update.size) then
+      self.context = { used = update.used, size = update.size }
+    end
   elseif kind == "session_info_update" then
     self.info = vim.tbl_extend("force", self.info or {}, update)
   elseif kind and not self.status_seen[kind] then

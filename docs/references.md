@@ -44,6 +44,11 @@ The current implementation follows these rules:
 - Present exactly the permission choices supplied by the agent.
 - Model selection uses session config options with semantic category `model`
   and `session/set_config_option` when available.
+- The transcript reads the model ID from `currentValue` and context-window
+  counts from `usage_update`. It also accepts optional `usage` counts from
+  prompt responses as defined in the
+  [unstable v1 schema](https://github.com/agentclientprotocol/agent-client-protocol/blob/main/schema/v1/schema.unstable.json).
+  No extra client capabilities are advertised.
 - Session listing uses opaque pagination cursors and is discovery-only. Loading
   or resuming is a separate operation.
 - `session/list` parameters are optional. The current picker omits the

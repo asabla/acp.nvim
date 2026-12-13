@@ -98,8 +98,9 @@ Session detail presents the interaction stream:
 - the currently active operation is shown while a session is running;
 - a completed turn shows its total tool-call count;
 - plans are compact and update in place;
-- successful tool details, raw input/output, thoughts, model, and usage metadata
-  are not rendered;
+- the header shows the reported model, context window usage, and optional
+  token counts from the latest prompt response;
+- successful tool details, raw tool input/output, and thoughts remain hidden;
 - failed tool titles and permission requests are prominent;
 - session, workspace, and connection state appear in the view header;
 - raw ACP traffic is neither transcript content nor logged by this release.

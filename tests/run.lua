@@ -380,6 +380,71 @@ test("transcript replay replaces anonymous history without duplicates", function
   equal(transcript.events[2], { type = "agent", text = "hello" })
 end)
 
+test("session metadata follows model selection, live configuration and token usage", function()
+  local function options(model)
+    return { configOptions = { { id = "backend", category = "model", currentValue = model } } }
+  end
+  local fake, prompt, manager = {}, nil, nil
+  function fake:start(cb) self.state = "ready"; cb(); return true end
+  function fake:request(method, _, cb)
+    if method == "session/new" then
+      local result = options("initial"); result.sessionId = "meta"; cb(nil, result)
+    elseif method == "session/set_config_option" then
+      manager:_update({ sessionId = "meta", update = { sessionUpdate = "usage_update", used = 1, size = 8000 } })
+      cb(nil, options("confirmed"))
+    elseif method == "session/prompt" then prompt = cb end
+  end
+  function fake:stop() self.state = "disconnected" end
+  local app = require("acp_nvim").setup({ idle_timeout = 0, model = "requested" })
+  local state = app._state
+  manager = state.manager
+  manager.client_factory = function() return fake end
+  local message = { instruction = "hello", prompt = "hello" }
+  manager:enqueue(message, function(err) equal(err, nil) end)
+  local view = require("acp_nvim.ui.session")
+  local buf = assert(view.open(state, "meta"))
+  local function text() return table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "\n") end
+  truthy(text():find("# Model: confirmed", 1, true))
+  truthy(text():find("# Context: 1 / 8000 tokens", 1, true))
+  equal(text():find("# Tokens:", 1, true), nil)
+  local function update(value) manager:_update({ sessionId = "meta", update = value }) end
+  update({ sessionUpdate = "usage_update", used = 0, size = 8000 })
+  wait_for(function() return text():find("# Context: 0 / 8000 tokens", 1, true) end)
+  update({ sessionUpdate = "usage_update", used = 125, size = 8000 })
+  update({ sessionUpdate = "usage_update", used = "bad", size = -1 })
+  update({ sessionUpdate = "config_option_update", configOptions = options("live").configOptions })
+  prompt(nil, { stopReason = "end_turn", usage = { inputTokens = 20, outputTokens = 10, totalTokens = 35 } })
+  wait_for(function() return text():find("# Tokens: 20 input, 10 output, 35 total", 1, true) end)
+  truthy(text():find("# Model: live", 1, true)); truthy(text():find("# Context: 125 / 8000 tokens", 1, true))
+  equal(text():find("## Status", 1, true), nil); equal(text():find("confirmed", 1, true), nil)
+  update({ sessionUpdate = "config_option_update", configOptions = {} })
+  manager:enqueue(message, function(err) equal(err, nil) end)
+  prompt(nil, { stopReason = "end_turn" })
+  wait_for(function() return not text():find("# Model:", 1, true) and not text():find("# Tokens:", 1, true) end)
+  app._reset()
+end)
+
+test("loaded sessions expose reported model and replayed context usage without status noise", function()
+  local fake = { capabilities = { loadSession = true } }
+  local manager
+  function fake:start(cb) self.state = "ready"; cb(); return true end
+  function fake:request(method, _, cb)
+    equal(method, "session/load")
+    manager:_update({ sessionId = "old", update = { sessionUpdate = "usage_update", used = 50, size = 100 } })
+    cb(nil, { configOptions = { { id = "model", currentValue = "provider/model" } } })
+  end
+  function fake:stop() self.state = "disconnected" end
+  manager = require("acp_nvim.sessions.manager").new(assert(require("acp_nvim.config").resolve({ idle_timeout = 0 })),
+    { client_factory = function() return fake end })
+  manager.discovered.old = { cwd = manager.process_cwd }
+  manager:attach("old", function(err) equal(err, nil) end)
+  local lines = require("acp_nvim.ui.session").lines({ manager = manager }, "old")
+  truthy(vim.tbl_contains(lines, "# Model: provider/model"))
+  truthy(vim.tbl_contains(lines, "# Context: 50 / 100 tokens"))
+  equal(#manager.sessions.old.transcript.events, 0)
+  manager:stop()
+end)
+
 test("structured harness diffs are retained and rendered", function()
   local transcript = require("acp_nvim.sessions.transcript").new()
   transcript:update({ sessionUpdate = "tool_call", toolCallId = "edit", title = "Edit", status = "completed", content = {

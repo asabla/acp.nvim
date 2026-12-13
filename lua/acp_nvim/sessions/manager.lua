@@ -10,7 +10,8 @@ function Manager.new(config, opts)
   local process_cwd = assert(Workspace.canonical(opts.cwd or vim.fn.getcwd()))
   return setmetatable({
     config = config, process_cwd = process_cwd, client_factory = opts.client_factory,
-    client = nil, connecting = false, waiters = {}, sessions = {}, order = {}, reuse = {}, creating = {},
+    client = nil, connecting = false, waiters = {}, sessions = {}, order = {},
+    reuse = {}, creating = {}, configuring = {},
     discovered = {}, discovered_by_workspace = {}, discovery = {}, next_message_id = 1,
     on_change = opts.on_change, on_permission = opts.on_permission, on_diff = opts.on_diff, idle_timer = nil,
     clear_permissions = opts.clear_permissions,
@@ -26,7 +27,7 @@ end
 function Manager:_detach_all(reason)
   if self.clear_permissions then self.clear_permissions() end
   local creating = self.creating
-  self.creating = {}
+  self.creating, self.configuring = {}, {}
   for _, waiters in pairs(creating) do
     for _, waiter in ipairs(waiters) do waiter(reason or "connection closed while creating session") end
   end
@@ -48,7 +49,7 @@ end
 
 function Manager:_schedule_idle()
   self:_touch()
-  if self.config.idle_timeout == 0 or not self.client or next(self.creating) then return end
+  if self.config.idle_timeout == 0 or not self.client or next(self.creating) or next(self.configuring) then return end
   for _, session in pairs(self.sessions) do if session.status == "running" or #session.queue > 0 then return end end
   self.idle_timer = vim.uv.new_timer()
   self.idle_timer:start(self.config.idle_timeout, 0, vim.schedule_wrap(function()
@@ -71,7 +72,7 @@ function Manager:_ensure_client(callback)
     command = self.config.command, cwd = self.process_cwd, timeout = self.config.request_timeout,
     on_update = function(params) if client == self.client then self:_update(params) end end,
     on_permission = function(params, reply)
-      local session = self.sessions[params.sessionId]
+      local session = self.sessions[params.sessionId] or self.configuring[params.sessionId]
       if client == self.client and self.on_permission and not (session and session.cancelling) then
         self.on_permission(params, reply, session and session.cwd)
       else reply({ outcome = { outcome = "cancelled" } }) end
@@ -96,6 +97,18 @@ function Manager:_ensure_client(callback)
     self.connecting = false; self.client = nil
     local waiters = self.waiters; self.waiters = {}
     for _, waiter in ipairs(waiters) do waiter(immediate_error) end
+  end
+end
+
+local function set_options(session, options)
+  if type(options) ~= "table" then return end
+  session.config_options, session.model = options, nil
+  for _, option in ipairs(options) do
+    if type(option) == "table" and (option.category == "model" or option.id == "model") then
+      local value = option.currentValue
+      if type(value) == "string" and value:find("%S") then session.model = value:gsub("%s+", " ") end
+      return option.id
+    end
   end
 end
 
@@ -130,7 +143,7 @@ function Manager:_ensure_attached(session, callback, requested_method)
       return
     end
     session.connection_state = "attached"; session.status = "idle"; session.last_error = nil
-    session.config_options = result and result.configOptions or session.config_options or {}
+    set_options(session, result and result.configOptions)
     self:_changed()
     for _, waiter in ipairs(waiters) do waiter(nil, method) end
   end, { timeout = 0 })
@@ -144,12 +157,9 @@ function Manager:_new_session(workspace, callback)
     if not result or not result.sessionId then return callback("harness returned no session id") end
     local session = {
       id = result.sessionId, cwd = workspace, status = "idle", connection_state = "attached",
-      queue = {}, transcript = Transcript.new(), config_options = result.configOptions or {},
+      queue = {}, transcript = Transcript.new(),
     }
-    local model_option
-    for _, option in ipairs(session.config_options) do
-      if option.category == "model" or option.id == "model" then model_option = option.id; break end
-    end
+    local model_option = set_options(session, result.configOptions or {})
     local function ready(model_error)
       if model_error then return callback(model_error) end
       if client ~= self.client then return callback("connection closed while configuring session") end
@@ -157,7 +167,14 @@ function Manager:_new_session(workspace, callback)
       self:_changed(); callback(nil, session)
     end
     if self.config.model and model_option then
-      self.client:request("session/set_config_option", { sessionId = session.id, configId = model_option, value = self.config.model }, function(set_error)
+      -- Collect updates during setup without making the session a send target yet.
+      self.configuring[session.id] = session
+      session.model = nil
+      local params = { sessionId = session.id, configId = model_option, value = self.config.model }
+      client:request("session/set_config_option", params, function(set_error, response)
+        if self.configuring[session.id] ~= session then return callback("connection closed while configuring session") end
+        self.configuring[session.id] = nil
+        if not set_error then set_options(session, response and response.configOptions) end
         ready(set_error and set_error.message)
       end)
     elseif self.config.model and not model_option then
@@ -175,6 +192,7 @@ function Manager:_dispatch(session)
     sessionId = session.id, prompt = { { type = "text", text = message.prompt } },
   }, function(err, result)
     message.error, message.result = err and err.message or nil, result
+    session.transcript:set_usage(result and result.usage)
     if self.clear_permissions then self.clear_permissions(session.id) end
     session.cancelling = nil
     session.status = err and "failed" or "idle"; session.active = nil; self:_changed()
@@ -335,9 +353,13 @@ function Manager:attach(session_id, workspace, callback)
 end
 
 function Manager:_update(params)
-  local session = self.sessions[params.sessionId]
+  local session = self.sessions[params.sessionId] or self.configuring[params.sessionId]
   if session then
-    session.transcript:update(params)
+    if params.update and params.update.sessionUpdate == "config_option_update" then
+      set_options(session, params.update.configOptions)
+    else
+      session.transcript:update(params)
+    end
     if self.on_diff and not session.transcript.replay then
       for _, content in ipairs((params.update or {}).content or {}) do
         if content.type == "diff" then self.on_diff(content) end

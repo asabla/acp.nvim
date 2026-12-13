@@ -288,6 +288,10 @@ directory.
 Session transcripts show messages, plans, current activity, failures, tool
 count, permissions, and harness-provided diffs.
 
+The header displays the model ID and context tokens used / window size when
+reported. The Tokens line shows input, output, and total counts from the
+latest prompt response. Missing data is omitted.
+
 Live diffs that match disk refresh clean, modifiable file buffers. For unsaved
 edits, choose to keep, merge with Git, or reload. Changes to the buffer or
 file while you decide or Git runs cancel the update. Replayed diffs only

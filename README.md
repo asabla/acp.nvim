@@ -368,6 +368,12 @@ tool is active. Raw tool inputs, outputs, and reasoning are not rendered.
 Harness-provided structured file changes appear as unified diffs under
 `Changes`.
 
+The header shows the current model ID and context usage (used tokens / window
+size) when reported by the harness. A separate `Tokens` line shows input,
+output, and total counts from the latest prompt response if supplied. These
+optional counts come directly from the harness. acp.nvim does not estimate
+usage or add counts across turns.
+
 Press `c` to cancel the active prompt, `q` to cancel the next queued message,
 and `p` to answer a pending permission when
 `permission_presentation = "notify"`. The plugin presents exactly the choices
@@ -476,7 +482,6 @@ steps described there, after removing source code and credentials.
 - Harnesses may report sessions whose recorded working directories no longer
   exist. They remain visible in the picker, but the harness may refuse to load
   their transcripts until the directory is restored.
-- Usage and model metadata are not yet shown in session buffers.
 - ACP interactive authentication is not implemented; use the documented
   pre-authentication or inherited API-key flow for the selected harness.
 - Only one harness is configured per Neovim setup.

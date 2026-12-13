@@ -126,7 +126,8 @@ local task history.
 
 ```text
 id, canonical workspace, status, connection state, queue, active message,
-transcript, config options, optional discovered session information and error
+transcript, config options, reported model,
+optional discovered session information and error
 ```
 
 The registry may contain provider-discovered sessions that are not attached.
@@ -141,6 +142,7 @@ it and remains independent from the directory in which the picker was opened.
 messages keyed by message id
 tool calls keyed by toolCallId
 current activity
+reported context usage and optional prompt token counts
 total tool-call count
 current plan
 structured diffs supplied by the harness
