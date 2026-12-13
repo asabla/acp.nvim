@@ -99,7 +99,8 @@ model                                                    *acp-nvim-model*
 session_policy                                  *acp-nvim-session_policy*
         "reuse" or "new", default "reuse". Controls automatic send targets.
         "reuse" keeps one reusable session per canonical workspace and queues
-        its messages FIFO. "new" creates a separate session for every automatic
+        its messages FIFO, including sends during creation and model setup.
+        "new" creates a separate session for every automatic
         send. The `S` action can explicitly target an existing session under
         either policy.
 

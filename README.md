@@ -380,7 +380,9 @@ the selected session becomes that workspace's reused session for later sends.
 ## Sessions and connections
 
 With `session_policy = "reuse"`, messages for the project reuse one session and
-run FIFO. With `"new"`, each message creates an independent session. Connections
+run FIFO. Sends made while the session starts share its creation and model setup.
+If setup fails, all waiting sends report the error and you can retry.
+With `"new"`, each message creates an independent session. Connections
 start on the first send or session-picker visit, stop when Neovim exits, and stop
 after `idle_timeout` when all local sessions are idle.
 

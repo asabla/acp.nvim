@@ -644,6 +644,49 @@ test("session manager reuses a session and applies the configured model", functi
   manager:stop()
 end)
 
+test("overlapping sends share creation and model setup in FIFO order only under reuse", function()
+  local creates, models, prompts, accepted = {}, {}, {}, {}
+  local fake = {}
+  function fake:start(cb) self.state = "ready"; cb(); return true end
+  function fake:request(method, _, cb)
+    if method == "session/new" then creates[#creates + 1] = cb
+    elseif method == "session/set_config_option" then models[#models + 1] = cb
+    elseif method == "session/prompt" then prompts[#prompts + 1] = cb end
+  end
+  function fake:stop() self.state = "disconnected" end
+  local config = assert(require("acp_nvim.config").resolve({ model = "chosen", idle_timeout = 0 }))
+  local manager = require("acp_nvim.sessions.manager").new(config, { client_factory = function() return fake end })
+  local function send(text, cwd)
+    manager:enqueue({ instruction = text, prompt = text, workspace = cwd }, function(err, id)
+      accepted[#accepted + 1] = { text, err or id }
+    end)
+  end
+  send("one"); send("two", manager.process_cwd .. "/"); send("other", "/tmp")
+  equal(#creates, 2)
+  creates[1](nil, { sessionId = "shared", configOptions = { { id = "model" } } })
+  send("three")
+  equal(#creates, 2); equal(#models, 1); equal(#prompts, 0)
+  models[1](nil, {})
+  equal(accepted, { { "one", "shared" }, { "two", "shared" }, { "three", "shared" } })
+  for index, text in ipairs({ "one", "two", "three" }) do
+    equal(#prompts, index); equal(manager.sessions.shared.active.prompt, text); prompts[index](nil, {})
+  end
+  send("other2", "/tmp")
+  creates[2]({ message = "unavailable" })
+  equal(accepted[4], { "other", "unavailable" }); equal(accepted[5], { "other2", "unavailable" })
+  send("retry", "/tmp"); equal(#creates, 3)
+  manager:stop()
+  equal(accepted[6][1], "retry"); truthy(accepted[6][2]:find("closed"))
+  creates[3](nil, { sessionId = "late" })
+  equal(#accepted, 6); equal(manager.sessions.late, nil)
+
+  config.session_policy = "new"
+  send("fresh1"); send("fresh2"); equal(#creates, 5)
+  creates[4]({ message = "first" }); creates[5]({ message = "second" })
+  equal(accepted[7][2], "first"); equal(accepted[8][2], "second")
+  manager:stop()
+end)
+
 test("session reuse is isolated by canonical workspace", function()
   local calls, prompts, next_session = {}, {}, 0
   local fake = { state = "disconnected", capabilities = {} }

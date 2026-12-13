@@ -11,7 +11,7 @@ function Manager.new(config, opts)
   local process_cwd = assert(Workspace.canonical(opts.cwd or vim.fn.getcwd()))
   return setmetatable({
     config = config, process_cwd = process_cwd, client_factory = opts.client_factory,
-    client = nil, connecting = false, waiters = {}, sessions = {}, order = {}, reuse = {},
+    client = nil, connecting = false, waiters = {}, sessions = {}, order = {}, reuse = {}, creating = {},
     discovered = {}, discovered_by_workspace = {}, discovery = {}, next_message_id = 1,
     on_change = opts.on_change, on_permission = opts.on_permission, on_diff = opts.on_diff, idle_timer = nil,
   }, Manager)
@@ -24,6 +24,11 @@ function Manager:_touch()
 end
 
 function Manager:_detach_all(reason)
+  local creating = self.creating
+  self.creating = {}
+  for _, waiters in pairs(creating) do
+    for _, waiter in ipairs(waiters) do waiter(reason or "connection closed while creating session") end
+  end
   for _, session in pairs(self.sessions) do
     if session.connection_state == "attached" or session.connection_state == "attaching" then
       session.connection_state = "detached"
@@ -42,7 +47,7 @@ end
 
 function Manager:_schedule_idle()
   self:_touch()
-  if self.config.idle_timeout == 0 or not self.client then return end
+  if self.config.idle_timeout == 0 or not self.client or next(self.creating) then return end
   for _, session in pairs(self.sessions) do if session.status == "running" or #session.queue > 0 then return end end
   self.idle_timer = vim.uv.new_timer()
   self.idle_timer:start(self.config.idle_timeout, 0, vim.schedule_wrap(function()
@@ -126,20 +131,23 @@ function Manager:_ensure_attached(session, callback, requested_method)
 end
 
 function Manager:_new_session(workspace, callback)
-  self.client:request("session/new", { cwd = workspace, mcpServers = {} }, function(err, result)
+  local client = self.client
+  client:request("session/new", { cwd = workspace, mcpServers = {} }, function(err, result)
     if err then return callback(err.message) end
+    if client ~= self.client then return callback("connection closed while creating session") end
     if not result or not result.sessionId then return callback("harness returned no session id") end
     local session = {
       id = result.sessionId, cwd = workspace, status = "idle", connection_state = "attached",
       queue = {}, transcript = Transcript.new(), config_options = result.configOptions or {},
     }
-    self.sessions[session.id] = session; self.order[#self.order + 1] = session.id
     local model_option
     for _, option in ipairs(session.config_options) do
       if option.category == "model" or option.id == "model" then model_option = option.id; break end
     end
     local function ready(model_error)
       if model_error then return callback(model_error) end
+      if client ~= self.client then return callback("connection closed while configuring session") end
+      self.sessions[session.id] = session; self.order[#self.order + 1] = session.id
       self:_changed(); callback(nil, session)
     end
     if self.config.model and model_option then
@@ -167,10 +175,12 @@ function Manager:_dispatch(session)
   end, { timeout = 0 })
 end
 
-function Manager:_enqueue_session(session, message, workspace, callback)
+function Manager:_enqueue_session(session, message, workspace, callback, explicit)
   self:_ensure_attached(session, function(attach_error)
     if attach_error then return callback(attach_error) end
-    if self.config.session_policy == "reuse" then self.reuse[workspace] = session.id end
+    if self.config.session_policy == "reuse" and (explicit or not self.reuse[workspace]) then
+      self.reuse[workspace] = session.id
+    end
     local queued_message = vim.deepcopy(message)
     queued_message.workspace = workspace; queued_message.id = self.next_message_id
     self.next_message_id = self.next_message_id + 1
@@ -184,16 +194,23 @@ function Manager:enqueue(message, callback)
   if not workspace then return callback(workspace_error) end
   self:_ensure_client(function(connection_error)
     if connection_error then return callback(connection_error) end
-    local reuse_id = self.config.session_policy == "reuse" and self.reuse[workspace] or nil
-    local existing = reuse_id and self.sessions[reuse_id] or nil
-    if existing then
-      self:_enqueue_session(existing, message, workspace, callback)
-    else
-      self:_new_session(workspace, function(err, session)
-        if err then return callback(err) end
-        self:_enqueue_session(session, message, workspace, callback)
-      end)
+    local function enqueue(err, session)
+      if err then return callback(err) end
+      self:_enqueue_session(session, message, workspace, callback)
     end
+    if self.config.session_policy == "new" then return self:_new_session(workspace, enqueue) end
+    local existing = self.sessions[self.reuse[workspace]]
+    if existing then return enqueue(nil, existing) end
+    local waiters = self.creating[workspace]
+    if waiters then waiters[#waiters + 1] = enqueue; return end
+    waiters = { enqueue }
+    self.creating[workspace] = waiters
+    self:_new_session(workspace, function(err, session)
+      if self.creating[workspace] ~= waiters then return end
+      self.creating[workspace] = nil
+      for _, waiter in ipairs(waiters) do waiter(err, session) end
+      if err then self:_schedule_idle() end
+    end)
   end)
 end
 
@@ -210,10 +227,10 @@ function Manager:enqueue_to(session_id, message, callback)
   end
   self:_ensure_client(function(connection_error)
     if connection_error then return callback(connection_error) end
-    if session then return self:_enqueue_session(session, message, workspace, callback) end
+    if session then return self:_enqueue_session(session, message, workspace, callback, true) end
     self:attach(session_id, function(attach_error, attached)
       if attach_error then return callback(attach_error) end
-      self:_enqueue_session(attached, message, workspace, callback)
+      self:_enqueue_session(attached, message, workspace, callback, true)
     end)
   end)
 end
