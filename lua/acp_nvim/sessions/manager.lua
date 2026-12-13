@@ -313,7 +313,11 @@ function Manager:_update(params)
   local session = self.sessions[params.sessionId]
   if session then
     session.transcript:update(params)
-    for _, content in ipairs((params.update or {}).content or {}) do if content.type == "diff" and self.on_diff then self.on_diff(content) end end
+    if self.on_diff and not session.transcript.replay then
+      for _, content in ipairs((params.update or {}).content or {}) do
+        if content.type == "diff" then self.on_diff(content) end
+      end
+    end
     self:_changed()
   end
 end

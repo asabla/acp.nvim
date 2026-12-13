@@ -407,10 +407,12 @@ session.
 
 ## Buffer safety
 
-The harness edits files on disk. When a structured ACP diff matches disk state,
-clean loaded buffers refresh automatically. Dirty buffers prompt to keep their
-contents, attempt a Git three-way merge, or explicitly reload from disk. A
-failed or conflicting merge preserves the buffer.
+The harness edits files on disk. When a live ACP diff matches disk state,
+clean, modifiable file buffers refresh automatically. Dirty buffers prompt to
+keep their contents, attempt a Git three-way merge, or reload from disk.
+If the buffer or file changes while you decide or Git runs, acp.nvim skips
+the update. Failed merges and conflicts also preserve your edits. Replaying
+session history only displays the diffs.
 
 ## Security
 

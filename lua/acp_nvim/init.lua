@@ -79,11 +79,7 @@ function M.setup(opts)
       else vim.notify("ACP session " .. tostring(params.sessionId) .. " is waiting for permission; press p in its transcript") end
     end,
     on_diff = function(diff)
-      local fingerprint = vim.fn.sha256((diff.oldText or "") .. "\0" .. (diff.newText or ""))
-      if state.reconciled[diff.path] ~= fingerprint then
-        state.reconciled[diff.path] = fingerprint
-        require("acp_nvim.buffers.reconcile").reconcile(diff)
-      end
+      require("acp_nvim.buffers.reconcile").reconcile(diff, state.reconciled)
     end,
   })
   local function send(select_session)

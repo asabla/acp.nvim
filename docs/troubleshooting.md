@@ -86,11 +86,15 @@ that there is nothing to answer.
 acp.nvim reconciles a loaded buffer only when the harness sends a structured
 ACP diff that matches the resulting disk content:
 
-- A clean buffer reloads automatically.
+- A clean, modifiable file buffer reloads automatically for live updates.
+- Diffs replayed from session history appear only in the transcript.
 - An unsaved buffer offers **Merge changes**, **Keep buffer**, and
   **Reload from disk**.
 - **Merge changes** requires Git and attempts a three-way merge.
 - A failed or conflicting merge preserves the current buffer.
+- If an update is skipped because the buffer or file changed while the
+  selector was open or Git was running, compare your latest edits with the
+  file on disk before deciding whether to reload.
 
 If no update appears, compare the file on disk with the buffer and inspect the
 session transcript for a `Changes` section. acp.nvim does not infer file changes

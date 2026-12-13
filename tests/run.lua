@@ -447,6 +447,52 @@ test("clean buffers refresh from harness-provided disk changes", function()
   vim.api.nvim_buf_delete(buf, { force = true }); vim.uv.fs_unlink(path)
 end)
 
+test("live session diffs refresh buffers only after disk matches, never during replay", function()
+  local app = require("acp_nvim")
+  app.setup({ idle_timeout = 0 })
+  local manager = app._state.manager
+  local transcript = require("acp_nvim.sessions.transcript").new()
+  manager.sessions.live = { transcript = transcript }
+  local path = vim.fn.tempname()
+  vim.fn.writefile({ "old" }, path)
+  local buf = vim.fn.bufadd(path); vim.fn.bufload(buf)
+  local diff = { type = "diff", path = path, oldText = "old", newText = "new" }
+  local params = { sessionId = "live", update = { sessionUpdate = "tool_call_update", toolCallId = "edit", content = { diff } } }
+  manager:_update(params)
+  equal(vim.api.nvim_buf_get_lines(buf, 0, -1, false), { "old" })
+  vim.fn.writefile({ "new" }, path)
+  transcript:begin_replay(); manager:_update(params); transcript:end_replay()
+  equal(transcript.diffs[path], diff)
+  equal(vim.api.nvim_buf_get_lines(buf, 0, -1, false), { "old" })
+  manager:_update(params)
+  equal(vim.api.nvim_buf_get_lines(buf, 0, -1, false), { "new" })
+  equal(vim.bo[buf].modified, false)
+  vim.api.nvim_buf_delete(buf, { force = true }); vim.uv.fs_unlink(path); app._reset()
+end)
+
+test("delayed reloads preserve later buffer and disk edits", function()
+  local path = vim.fn.tempname()
+  vim.fn.writefile({ "old" }, path)
+  local buf = vim.fn.bufadd(path); vim.fn.bufload(buf)
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "mine" })
+  vim.fn.writefile({ "new" }, path)
+  local original_select, choices = vim.ui.select, {}
+  vim.ui.select = function(_, _, callback) choices[#choices + 1] = callback end
+  local reconcile = require("acp_nvim.buffers.reconcile").reconcile
+  local diff, seen = { path = path, oldText = "old", newText = "new" }, {}
+  reconcile(diff, seen); reconcile(diff, seen)
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "later" })
+  choices[1]("Reload from disk")
+  reconcile(diff, seen)
+  vim.ui.select = original_select
+  equal(#choices, 2)
+  vim.fn.writefile({ "even newer" }, path)
+  choices[2]("Reload from disk")
+  equal(vim.api.nvim_buf_get_lines(buf, 0, -1, false), { "later" })
+  equal(vim.bo[buf].modified, true)
+  vim.api.nvim_buf_delete(buf, { force = true }); vim.uv.fs_unlink(path)
+end)
+
 test("dirty buffers are preserved when reconciliation is declined", function()
   local path = vim.fn.tempname()
   vim.fn.writefile({ "old" }, path)
@@ -473,6 +519,26 @@ test("non-overlapping disk and buffer edits merge without overwriting either", f
   require("acp_nvim.buffers.reconcile").reconcile({ path = path, oldText = "one\nmiddle\nthree", newText = "one\nmiddle\nTHREE" })
   wait_for(function() return vim.deep_equal(vim.api.nvim_buf_get_lines(buf, 0, -1, false), { "ONE", "middle", "THREE" }) end, "three-way merge did not complete")
   vim.ui.select = original_select
+  equal(vim.bo[buf].modified, true)
+  vim.api.nvim_buf_delete(buf, { force = true }); vim.uv.fs_unlink(path)
+end)
+
+test("typing during an asynchronous merge preserves the latest edit", function()
+  if vim.fn.executable("git") ~= 1 then return end
+  local path = vim.fn.tempname()
+  vim.fn.writefile({ "one", "middle", "three" }, path)
+  local buf = vim.fn.bufadd(path); vim.fn.bufload(buf)
+  vim.api.nvim_buf_set_lines(buf, 0, 1, false, { "ONE" })
+  vim.fn.writefile({ "one", "middle", "THREE" }, path)
+  local original_select, original_notify, notice = vim.ui.select, vim.notify, nil
+  vim.ui.select = function(_, _, callback) callback("Merge changes") end
+  vim.notify = function(message) notice = message end
+  require("acp_nvim.buffers.reconcile").reconcile({ path = path, oldText = "one\nmiddle\nthree", newText = "one\nmiddle\nTHREE" })
+  vim.api.nvim_buf_set_lines(buf, 0, 1, false, { "latest" })
+  local finished = vim.wait(3000, function() return notice ~= nil end)
+  vim.ui.select, vim.notify = original_select, original_notify
+  truthy(finished)
+  equal(vim.api.nvim_buf_get_lines(buf, 0, -1, false), { "latest", "middle", "three" })
   equal(vim.bo[buf].modified, true)
   vim.api.nvim_buf_delete(buf, { force = true }); vim.uv.fs_unlink(path)
 end)
