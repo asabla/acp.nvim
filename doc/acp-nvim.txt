@@ -247,6 +247,11 @@ Staged context is removed only after enqueue succeeds; cancellation or failure
 retains it and the draft. Sending with a blank instruction opens the focused
 multiline input instead of failing.
 
+If a source buffer is unloaded or renamed, or its marked lines are deleted,
+the context list shows (stale). A staged stale range blocks both send actions
+and keeps your draft. Use `x` to unstage it or `d` to remove it, then select
+the desired source again. Only normal file buffers can supply context.
+
                                                         *acp-nvim-highlights*
 Views link AcpNvimTitle, AcpNvimHelp, AcpNvimMarker, AcpNvimSource,
 AcpNvimStaged, AcpNvimUnstaged, AcpNvimCode, AcpNvimUser, AcpNvimAgent,

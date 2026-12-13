@@ -8,11 +8,19 @@ local function source(buf, first, last)
   return table.concat(vim.api.nvim_buf_get_lines(buf, first - 1, last, false), "\n")
 end
 
+local function same_load(item)
+  return vim.api.nvim_buf_is_loaded(item.buf) and vim.b[item.buf].acp_context_cleanup == item.load_id
+end
+
 local function location(item)
-  if not vim.api.nvim_buf_is_valid(item.buf) then return item.start_line, item.end_line end
+  if not same_load(item) or vim.api.nvim_buf_get_name(item.buf) ~= item.path then return end
   local mark = vim.api.nvim_buf_get_extmark_by_id(item.buf, namespace, item.extmark, { details = true })
-  if #mark == 0 then return item.start_line, item.end_line end
-  return mark[1] + 1, (mark[3].end_row or mark[1]) + 1
+  if #mark == 0 or mark[3].invalid or not mark[3].end_row then return end
+  -- The end is exclusive. A collapsed or inverted mark no longer owns a line.
+  local first, last = mark[1] + 1, mark[3].end_row
+  if mark[3].end_col > 0 then last = last + 1 end
+  if last < first or last > vim.api.nvim_buf_line_count(item.buf) then return end
+  return first, last
 end
 
 function Store.new()
@@ -20,14 +28,14 @@ function Store.new()
   return setmetatable({ items = {}, next_id = 1 }, Store)
 end
 
-local function decorate(item)
-  if not vim.api.nvim_buf_is_valid(item.buf) then return end
-  local first, last = location(item)
-  local last_line = vim.api.nvim_buf_get_lines(item.buf, last - 1, last, false)[1] or ""
-  vim.api.nvim_buf_set_extmark(item.buf, namespace, first - 1, 0, {
+local function decorate(item, first, last)
+  if not first then first, last = location(item) end
+  if not first then return end
+  item.extmark = vim.api.nvim_buf_set_extmark(item.buf, namespace, first - 1, 0, {
     id = item.extmark,
-    end_row = last - 1,
-    end_col = #last_line,
+    end_row = last,
+    end_col = 0,
+    invalidate = true,
     sign_text = item.staged and "✓" or ">",
     sign_hl_group = item.staged and "AcpNvimStaged" or "AcpNvimSource",
     virt_text = { { item.staged and (" ACP staged %d"):format(item.id) or (" ACP context %d"):format(item.id), item.staged and "AcpNvimStaged" or "AcpNvimSource" } },
@@ -36,28 +44,30 @@ local function decorate(item)
 end
 
 function Store:add(buf, first, last, instruction)
-  if not vim.api.nvim_buf_is_valid(buf) then return nil, "context buffer is invalid" end
-  if vim.api.nvim_buf_get_name(buf) == "" then return nil, "context requires a file-backed buffer" end
+  if not vim.api.nvim_buf_is_loaded(buf) then return nil, "context buffer is not loaded" end
+  if vim.api.nvim_buf_get_name(buf) == "" or vim.bo[buf].buftype ~= "" then return nil, "context requires a file-backed buffer" end
   first, last = math.min(first, last), math.max(first, last)
   local line_count = vim.api.nvim_buf_line_count(buf)
   if first < 1 or last > line_count then return nil, "context range is outside the buffer" end
+  -- Clear marks on unload and use the autocmd ID to distinguish reused mark IDs.
+  if not vim.b[buf].acp_context_cleanup then
+    vim.b[buf].acp_context_cleanup = vim.api.nvim_create_autocmd("BufUnload", {
+      buffer = buf, once = true,
+      callback = function()
+        vim.api.nvim_buf_clear_namespace(buf, namespace, 0, -1)
+        vim.b[buf].acp_context_cleanup = nil
+      end,
+    })
+  end
   local id = self.next_id
   self.next_id = id + 1
-  local extmark = vim.api.nvim_buf_set_extmark(buf, namespace, first - 1, 0, {
-    end_row = last - 1,
-    end_col = #vim.api.nvim_buf_get_lines(buf, last - 1, last, false)[1],
-    sign_text = ">",
-    sign_hl_group = "DiagnosticInfo",
-    virt_text = { { (" ACP context %d"):format(id), "DiagnosticInfo" } },
-    virt_text_pos = "eol",
-  })
   local item = {
-    id = id, buf = buf, extmark = extmark, path = vim.api.nvim_buf_get_name(buf),
+    id = id, buf = buf, path = vim.api.nvim_buf_get_name(buf), load_id = vim.b[buf].acp_context_cleanup,
     start_line = first, end_line = last, instruction = instruction, staged = false,
     changedtick = vim.api.nvim_buf_get_changedtick(buf),
   }
+  decorate(item, first, last)
   self.items[#self.items + 1] = item
-  decorate(item)
   return item
 end
 
@@ -82,7 +92,7 @@ end
 function Store:remove(id)
   for index, item in ipairs(self.items) do
     if item.id == id then
-      if vim.api.nvim_buf_is_valid(item.buf) then pcall(vim.api.nvim_buf_del_extmark, item.buf, namespace, item.extmark) end
+      if same_load(item) then vim.api.nvim_buf_del_extmark(item.buf, namespace, item.extmark) end
       table.remove(self.items, index)
       return true
     end
@@ -96,7 +106,7 @@ function Store:remove_range(buf, first, last)
   for _, item in ipairs(self.items) do
     if item.buf == buf then
       local item_first, item_last = location(item)
-      if item_first <= last and item_last >= first then ids[#ids + 1] = item.id end
+      if item_first and item_first <= last and item_last >= first then ids[#ids + 1] = item.id end
     end
   end
   for _, id in ipairs(ids) do self:remove(id) end
@@ -118,9 +128,12 @@ function Store:snapshot(item)
   item = type(item) == "table" and item or self:get(item)
   if not item then return nil, "unknown context" end
   local first, last = location(item)
+  if not first then
+    return nil, ("stale context %d in %s. Unstage it with x or remove it with d and add the range again."):format(item.id, item.path)
+  end
   return {
     path = item.path, start_line = first, end_line = last,
-    text = vim.api.nvim_buf_is_valid(item.buf) and source(item.buf, first, last) or "",
+    text = source(item.buf, first, last),
     instruction = item.instruction,
   }
 end
@@ -129,7 +142,8 @@ function Store:freeze_staged()
   local frozen = {}
   for _, item in ipairs(self.items) do
     if item.staged then
-      local snapshot = assert(self:snapshot(item))
+      local snapshot, err = self:snapshot(item)
+      if not snapshot then return nil, err end
       local first, last, text = snapshot.start_line, snapshot.end_line, snapshot.text
       local diagnostics = {}
       if vim.api.nvim_buf_is_valid(item.buf) then

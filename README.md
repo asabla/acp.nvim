@@ -291,8 +291,10 @@ session targeting:
 7. Follow the transcript that opens for the target session.
 
 Context annotations use extmarks and follow edits while the buffer remains
-loaded. Staged contexts are removed only after enqueue succeeds; unstaged
-contexts remain.
+loaded. Deleting the range, unloading the buffer, or renaming the file can
+mark a context as stale. Sending stops if any staged context is stale. Press
+`x` to unstage it, or `d` to remove it and then add the range again. Your
+draft and staged contexts remain until enqueue succeeds.
 
 ### Commands
 

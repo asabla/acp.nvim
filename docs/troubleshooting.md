@@ -34,7 +34,15 @@ model.
 
 Context can only be captured from a buffer with a file path. Save a new buffer
 to a file, then add the range again. Unnamed buffers are not valid source
-context.
+context. Generated previews and other special buffers cannot supply context.
+
+### `stale context`
+
+The original range is no longer available. This can happen when the marked
+lines are deleted, the source buffer is unloaded, or its name changes.
+In `:AcpContext`, unstage the entry with `x` to send the remaining ranges.
+To replace it, remove it with `d` and add the intended lines again. Reopening
+the file alone cannot restore the selection.
 
 ### `no contexts are staged`
 

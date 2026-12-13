@@ -151,10 +151,11 @@ local function open_source(state)
   capture_instruction(state)
   local item = state.store:get(selected_id(state))
   if not item then return end
-  local snapshot = state.store:snapshot(item)
+  local snapshot, err = state.store:snapshot(item)
+  if not snapshot then return vim.notify("acp.nvim: " .. err, vim.log.levels.WARN) end
   close(state)
   vim.cmd.edit(vim.fn.fnameescape(item.path))
-  vim.api.nvim_win_set_cursor(0, { snapshot and snapshot.start_line or item.start_line, 0 })
+  vim.api.nvim_win_set_cursor(0, { snapshot.start_line, 0 })
 end
 
 local function map(buf, mode, lhs, callback, desc)
