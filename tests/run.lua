@@ -129,6 +129,45 @@ test("harness identifiers resolve to installed ACP executables", function()
   equal(unsupported, nil); truthy(err:find("unknown harness", 1, true))
 end)
 
+test("command overrides reject invalid argv and keep built-in defaults isolated", function()
+  local Config = require("acp_nvim.config")
+  for _, invalid in ipairs({ "agent acp", {}, { " " }, { "agent", false }, { "agent", "a\0b" },
+    { [1] = "agent", [3] = "acp" }, { executable = "agent" } }) do
+    local config, err = Config.resolve({ command = invalid })
+    equal(config, nil); truthy(err:find("command", 1, true))
+  end
+  local command = { "/some path/wrapper", "opencode", "acp" }
+  local config = assert(Config.resolve({ command = command }))
+  command[1] = "changed"
+  equal(config.command[1], "/some path/wrapper")
+  equal(assert(require("acp_nvim.harnesses").get("opencode")).command, { "opencode", "acp" })
+end)
+
+test("command override starts lazily and health checks only its executable", function()
+  local command = { vim.v.progpath, "--clean", "--headless", "-l", root .. "/tests/fixtures/fake_acp.lua", "literal arg" }
+  local app = require("acp_nvim").setup({ harness = "codex", command = command, idle_timeout = 0 })
+  local manager = app._state.manager
+  equal(manager.client, nil)
+  local original, messages = vim.health, {}
+  local function record(message) messages[#messages + 1] = message end
+  vim.health = { start = record, info = record, ok = record, error = record }
+  require("acp_nvim.health").check()
+  vim.health = original
+  local report = table.concat(messages, "\n")
+  truthy(report:find(vim.v.progpath, 1, true)); equal(report:find("literal arg", 1, true), nil)
+  manager.client_factory = function(opts)
+    equal(opts.command, command)
+    return require("acp_nvim.protocol.client").new(opts)
+  end
+  local started
+  manager:connect(function(err) started = err or true end)
+  wait_for(function() return started ~= nil end)
+  local client = manager.client
+  equal(started, true); equal(client.info.name, "fake-acp")
+  app._reset()
+  wait_for(function() return client.state == "disconnected" end)
+end)
+
 test("framing handles partial and multiple messages", function()
   local lines = {}
   local framing = require("acp_nvim.transport.framing").new(function(line) lines[#lines + 1] = line end)

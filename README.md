@@ -40,7 +40,7 @@ contact a model provider. [View the static frame](docs/assets/demo.png).*
 
 - Neovim 0.10 or newer.
 - [snacks.nvim](https://github.com/folke/snacks.nvim) with its picker enabled.
-- OpenCode or the Codex ACP adapter available on `$PATH`.
+- OpenCode or the Codex ACP adapter on `$PATH` or supplied via `command`.
 - Git is optional. It is used only to attempt a three-way merge when a harness
   changes a file whose buffer has unsaved edits.
 
@@ -211,6 +211,24 @@ require("acp_nvim").setup({
 })
 ```
 
+To use an absolute path or a wrapper, set `command` to the complete argument
+list for the selected harness. For example, to launch OpenCode through a
+local wrapper that forwards its arguments, use
+
+```lua
+require("acp_nvim").setup({
+  harness = "opencode",
+  command = { "/opt/my tools/acp-wrapper", "opencode", "acp" },
+})
+```
+
+For a direct launch, use `command = { "/opt/bin/opencode", "acp" }` or
+`command = { "/opt/bin/codex-acp" }` with the matching harness. The list
+replaces the full default command. Neovim passes each string literally without
+shell expansion. Keep credentials out of arguments. Wrappers must reserve
+stdout for ACP and send diagnostics to stderr. `:checkhealth acp_nvim` checks
+the first executable in the list.
+
 The optional `model` setting accepts an identifier supported by the selected
 harness; OpenCode identifiers use its `provider/model` form. The setting is
 applied through the model configuration option advertised by ACP when a session
@@ -226,6 +244,7 @@ configuration. Its presentation layer is tested with Snacks 2.31.0.
 ```lua
 {
   harness = "opencode",
+  command = nil,                  -- use the harness default
   model = nil,
   session_policy = "reuse",       -- "reuse" or "new"
   permission_presentation = "auto", -- "auto" or "notify"
@@ -450,7 +469,7 @@ steps described there, after removing source code and credentials.
 
 - Context capture is linewise; exact visual columns are not retained.
 - Tree-sitter symbols are not yet included.
-- Claude Code, custom harness paths, persistence, parallel worktrees, chat UI,
+- Claude Code, persistence, parallel worktrees, chat UI,
   accept/needs-changes state, rollback, and inferred Git diffs are out of scope.
 - File diffs and automatic buffer reconciliation require structured diff content
   from the harness.

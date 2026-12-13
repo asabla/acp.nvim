@@ -42,7 +42,9 @@ local M = {}
 function M.resolve(opts)
   if opts ~= nil and type(opts) ~= "table" then return nil, "setup options must be a table" end
   local config = vim.tbl_deep_extend("force", vim.deepcopy(defaults), opts or {})
-  if not harnesses.get(config.harness) then return nil, ("unknown harness %q"):format(tostring(config.harness)) end
+  local definition, err = harnesses.get(config.harness, config.command)
+  if not definition then return nil, err end
+  config.command = definition.command
   if config.model ~= nil and (type(config.model) ~= "string" or config.model == "") then
     return nil, "model must be a non-empty string when set"
   end

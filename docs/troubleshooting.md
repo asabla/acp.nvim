@@ -23,6 +23,10 @@ sent or the session picker needs a connection.
 | Snacks is unavailable | Install `folke/snacks.nvim` and enable its picker. acp.nvim does not call `Snacks.setup()` for you. |
 | Setup succeeds but no agent process appears | This is expected. `setup()` and context collection do not connect; the first send or `:AcpSessions` visit starts the harness lazily. |
 
+If you set `command`, check that its first entry is executable from Neovim.
+Include all arguments the wrapper or agent needs, including `acp` for OpenCode.
+Use absolute paths when GUI Neovim inherits a different `PATH`.
+
 If a configured `model` cannot be applied, confirm that the selected harness
 advertises a model configuration option and that the identifier is valid for
 that harness. acp.nvim deliberately fails instead of silently using another

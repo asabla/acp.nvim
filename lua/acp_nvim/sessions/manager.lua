@@ -1,5 +1,4 @@
 local Client = require("acp_nvim.protocol.client")
-local Harnesses = require("acp_nvim.harnesses")
 local Transcript = require("acp_nvim.sessions.transcript")
 local Workspace = require("acp_nvim.workspace")
 
@@ -67,10 +66,9 @@ function Manager:_ensure_client(callback)
   self.waiters[#self.waiters + 1] = callback
   if self.connecting then return end
   self.connecting = true
-  local definition = assert(Harnesses.get(self.config.harness))
   local client
   local options = {
-    command = definition.command, cwd = self.process_cwd, timeout = self.config.request_timeout,
+    command = self.config.command, cwd = self.process_cwd, timeout = self.config.request_timeout,
     on_update = function(params) if client == self.client then self:_update(params) end end,
     on_permission = function(params, reply)
       local session = self.sessions[params.sessionId]

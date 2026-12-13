@@ -163,8 +163,8 @@ The implemented configuration includes:
 - keymaps;
 - Snacks-backed view dimensions and transcript placement.
 
-The plugin owns built-in launch definitions. Custom executable paths and
-wrapper commands are not implemented.
+The optional `command` list replaces the selected harness's complete launch
+command, including any wrapper arguments. ACP capability checks still apply.
 
 ## State and compatibility
 
